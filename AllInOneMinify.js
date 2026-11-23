@@ -1,5 +1,5 @@
 $(document).ready(function() {
-	var AIOMtabs = $('#AIOMtabs');
+	const AIOMtabs = $('#AIOMtabs');
 	if(AIOMtabs.length == 0) return;
 	
 	AIOMtabs.WireTabs({

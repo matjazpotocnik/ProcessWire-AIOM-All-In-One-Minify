@@ -47,6 +47,9 @@ require_once __DIR__ . '/lib/mrclay/minify/lib/Minify/CSS/UriRewriter.php';
 require_once __DIR__ . '/lib/wikimedia/less.php/lessc.inc.php';
 
 
+/**
+ * @phpstan-type AssetFiles array<array-key, string|array{loadOn?: string, files?: string|array<array-key, string>}>
+ */
 class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 	public const CACHEDIR  = 'aiom'; // name of the cache folder(s), no leading/trailing slashes
@@ -65,7 +68,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		return [
 			'title' => __('AIOM+ Asset Minifier & Page Cacher'),
-			'version' => '4.1.1',
+			'version' => '4.1.2',
 			'author' => 'David Karich & Conclurer GbR, matjazpotocnik, kixe, Philzen, TomS, gingebaker, janKir, gr4y and others',
 			'summary' => __('Automatically parses, minifies, and combines CSS, LESS, and JS files. Minifies HTML output on the fly. Enhances template caching to speed up the site.'),
 			'href' => 'https://github.com/matjazpotocnik/ProcessWire-AIOM-All-In-One-Minify',
@@ -171,8 +174,9 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @return InputfieldWrapper|InputfieldFieldset
 	 */
 	private function newTab($useTabs, $label, $collapsed = false) {
-		static $n = 0;
-		$n++;
+		/** @var int $tabNumber */
+		static $tabNumber = 0;
+		$tabNumber++;
 
 		if ($useTabs) {
 			//$fieldset = wire()->modules->get('InputfieldWrapper');
@@ -189,7 +193,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			if ($collapsed !== false) $fieldset->collapsed = $collapsed;
 		}
 
-		$fieldset->attr('id', "AIOMtab-$n");
+		$fieldset->attr('id', "AIOMtab-$tabNumber"); 
 
 		return $fieldset;
 	}
@@ -231,11 +235,11 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	public function getModuleConfigInputfields($data) {
 		if (empty($data)) $data = self::$configDataDefault;
 
-		$labelSettings = __('Module Settings');
-		$labelCaching = __('Caching');
-		$labelMinifying = __('Minifying');
-		$labelUsage = __('Usage');
-		$labelReadme = __('Readme');
+		$labelSettings = $this->_('Module Settings');
+		$labelCaching = $this->_('Caching');
+		$labelMinifying = $this->_('Minifying');
+		$labelUsage = $this->_('Usage');
+		$labelReadme = $this->_('Readme');
 
 		/** @var Modules $modules */
 		$modules = wire()->modules;
@@ -318,17 +322,17 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'cache_enable';
-		$field->label = __('AIOM+ template caching');
-		$field->description = __('Check this box to enable AIOM+ template caching.');
-		$field->label2 = __('Enable AIOM+ template caching');
+		$field->label = $this->_('AIOM+ template caching');
+		$field->description = $this->_('Check this box to enable AIOM+ template caching.');
+		$field->label2 = $this->_('Enable AIOM+ template caching');
 		$field->columnWidth = 33;
 		$field->value = $data['cache_enable'];
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->notes = __('This option enhances core template caching. Minifying/caching of JS and CSS files can be set up independently.');
+		$field->notes = $this->_('This option enhances core template caching. Minifying/caching of JS and CSS files can be set up independently.');
 		$indexFile = (string) file_get_contents($config->paths->root . 'index.php');
-		if (strpos($indexFile, 'AIOMcache.php') === false) $field->notes .= "\n\n" . __('Looks like caching is not enabled in index.php. Consult README.md for instructions.');
+		if (strpos($indexFile, 'AIOMcache.php') === false) $field->notes .= "\n\n" . $this->_('Looks like caching is not enabled in index.php. Consult README.md for instructions.');
 		$fieldset->add($field);
 
 		/** @var InputfieldTextarea $field */
@@ -337,9 +341,9 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$field->label = 'Additional cache clear options';
 		$field->rows = 3;
 		$field->columnWidth = 34;
-		$field->description = __('This option lets you specify files that are checked against template cache files. ') .
-													__('When these files are newer than files in the cache, cache files are cleared.');
-		$field->notes = __('Enter each file on its own line. Files are relative to /site/templates/ folder. Alternate/prepend/append template files specify as {template_files} and {config_template_files}.');
+		$field->description = $this->_('This option lets you specify files that are checked against template cache files. ') .
+													$this->_('When these files are newer than files in the cache, cache files are cleared.');
+		$field->notes = $this->_('Enter each file on its own line. Files are relative to /site/templates/ folder. Alternate/prepend/append template files specify as {template_files} and {config_template_files}.');
 		$field->value = $data['template_files'];
 		//$field->collapsed = Inputfield::collapsedBlank;
 		$fieldset->add($field);
@@ -347,19 +351,19 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
 		$field->columnWidth = 33;
-		$field->label = __('Cache control');
-		$field->description = __('Here you can delete all AIOM+ cache files.').'<br><br>';
+		$field->label = $this->_('Cache control');
+		$field->description = $this->_('Here you can delete all AIOM+ cache files.').'<br><br>';
 		$field->entityEncodeText = false;
 		//commented due to possible performance reasons
 		//$cacheInfoPage = self::getNumberOfPagesCacheFiles();
 		//$cacheInfoAiom = self::getNumberOfAiomCacheFiles();
-		//$field->value = sprintf(__('AIOM cache files: %s | Size: %s'), $cacheInfoAiom['numberOfFiles'], $cacheInfoAiom['bytesTotal']);
-		//$field->value .= '<br>'.sprintf(__('Template cache files: %s | Pages: %s | Size: %s'), $cacheInfoPage['numberOfFiles'], $cacheInfoPage['numberOfPages'],  $cacheInfoPage['bytesTotal']).'<br>';
+		//$field->value = sprintf($this->_('AIOM cache files: %s | Size: %s'), $cacheInfoAiom['numberOfFiles'], $cacheInfoAiom['bytesTotal']);
+		//$field->value .= '<br>'.sprintf($this->_('Template cache files: %s | Pages: %s | Size: %s'), $cacheInfoPage['numberOfFiles'], $cacheInfoPage['numberOfPages'],  $cacheInfoPage['bytesTotal']).'<br>';
 
 				/** @var InputfieldButton $field_button */
 				$field_button        = $modules->get('InputfieldButton');
 				$field_button->name  = 'empty_page_cache';
-				$field_button->value = __('Empty cache');
+				$field_button->value = $this->_('Empty cache');
 				$field_button->href  = 'edit?name=' . self::MODULENAME . '&pagecache=clear';
 
 		$field->add($field_button);
@@ -371,24 +375,24 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		//$table->set('resizable', true);
 		$table->addClass('uk-margin-remove-top');
 		$table->headerRow([
-			__('Template name'),
-			__('Total pages'),
-			__('Cache time'),
-			__('Clear behavior'),
-			__('Cache rendering'),
+			$this->_('Template name'),
+			$this->_('Total pages'),
+			$this->_('Cache time'),
+			$this->_('Clear behavior'),
+			$this->_('Cache rendering'),
 		]);
 
 		$labelsTpl = [
-			Template::cacheExpireNone => __('None'),
-			Template::cacheExpirePage => __('Self'),
-			Template::cacheExpireSite => __('Site'),
-			Template::cacheExpireParents => __('Parents'),
-			Template::cacheExpireSpecific => __('Specific pages'),
-			Template::cacheExpireSelector => __('Selector'),
+			Template::cacheExpireNone => $this->_('None'),
+			Template::cacheExpirePage => $this->_('Self'),
+			Template::cacheExpireSite => $this->_('Site'),
+			Template::cacheExpireParents => $this->_('Parents'),
+			Template::cacheExpireSpecific => $this->_('Specific pages'),
+			Template::cacheExpireSelector => $this->_('Selector'),
 		];
 		$labelsFor = [
-			0 => __('for guests only'),
-			1 => __('for guests and logged-in users'),
+			0 => $this->_('for guests only'),
+			1 => $this->_('for guests and logged-in users'),
 		];
 		$numTemplates = 0;
 
@@ -399,7 +403,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$numTemplates++;
 			$clearBehaviorLabel = $this->buildTemplateClearBehaviorLabel($template, $labelsTpl);
 			$userScopeLabel = $labelsFor[$template->useCacheForUsers] ?? '???';
-			$cacheTimeLabel = $template->cache_time . ' (' . self::seconds2human($template->cache_time) . ')';
+			$cacheTimeLabel = $template->cache_time . ' (' . $this->seconds2human($template->cache_time) . ')';
 			$templateNameLabel = '<b>' . $template->name . '</b>';
 
 			$table->row([
@@ -415,15 +419,15 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
 		$field->name = 'cache_templates';
-		$field->label = __('Templates with enabled caching');
+		$field->label = $this->_('Templates with enabled caching');
 		//$field->entityEncodeText = false;
 		if ($numTemplates === 0) {
-			$field->description = __('There are no templates with enabled caching.');
+			$field->description = $this->_('There are no templates with enabled caching.');
 		} else {
 			$field->value = $table->render();
-			$field->description = __('This is a list of templates with enabled caching. Click on the template name to change the cache settings.');
+			$field->description = $this->_('This is a list of templates with enabled caching. Click on the template name to change the cache settings.');
 		}
-		$field->notes = __('Set the caching options for other templates in [Templates Setup](' . $config->urls->admin . 'setup/template/).');
+		$field->notes = $this->_('Set the caching options for other templates in [Templates Setup](' . $config->urls->admin . 'setup/template/).');
 		$fieldset->add($field);
 
 		$wrapper->add($fieldset);
@@ -439,7 +443,11 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$label = $labelsTpl[$template->cacheExpire] ?? '???';
 
 		if ($template->cacheExpire === Template::cacheExpireSpecific) {
-			$label .= ' (' . implode(',', $template->cacheExpirePages) . ')';
+			$pageIds = [];
+			foreach ($template->cacheExpirePages as $pageId) {
+				if (is_int($pageId) || is_string($pageId)) $pageIds[] = (string) $pageId;
+			}
+			$label .= ' (' . implode(',', $pageIds) . ')';
 		}
 
 		if ($template->cacheExpire === Template::cacheExpireSelector) {
@@ -464,101 +472,101 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'html_minify';
-		$field->label = __('HTML minify');
+		$field->label = $this->_('HTML minify');
 		$field->columnWidth = 33;
 		$field->value = $data['html_minify'];
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->description = __('Enable to minify HTML source code.');
+		$field->description = $this->_('Enable to minify HTML source code.');
 		$fieldset->add($field);
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'css_minify';
-		$field->label = __('CSS minify');
+		$field->label = $this->_('CSS minify');
 		$field->columnWidth = 34;
 		$field->value = $data['css_minify'];
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->description = __('Enable to minify CSS files in HTML source code.');
+		$field->description = $this->_('Enable to minify CSS files in HTML source code.');
 		$fieldset->add($field);
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'js_minify';
-		$field->label = __('JS minify');
+		$field->label = $this->_('JS minify');
 		$field->columnWidth = 33;
 		$field->value = $data['js_minify'];
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->description = __('Enable to minify JS files in HTML source code.');
+		$field->description = $this->_('Enable to minify JS files in HTML source code.');
 		$fieldset->add($field);
 
 		/** @var InputfieldText $field */
 		$field = $modules->get('InputfieldText');
 		$field->name = 'max_cache_lifetime';
-		$field->label = __('Lifetime');
+		$field->label = $this->_('Lifetime');
 		$field->columnWidth = 33;
 		$field->value = $data['max_cache_lifetime'];
-		$field->description = __('The max. lifetime of JS/CSS files in seconds, min. 60, max. 31536000 seconds (1 year).');
+		$field->description = $this->_('The max. lifetime of JS/CSS files in seconds, min. 60, max. 31536000 seconds (1 year).');
 		$fieldset->add($field);
 
 		/** @var InputfieldText $field */
 		$field = $modules->get('InputfieldText');
 		$field->name = 'stylesheet_prefix';
-		$field->label = __('CSS prefix');
+		$field->label = $this->_('CSS prefix');
 		$field->columnWidth = 34;
 		$field->value = $data['stylesheet_prefix'];
-		$field->description = __('The prefix of the generated combined stylesheet file. Allowed characters: "A-Z, a-z, 0-9 and _ -".');
+		$field->description = $this->_('The prefix of the generated combined stylesheet file. Allowed characters: "A-Z, a-z, 0-9 and _ -".');
 		$fieldset->add($field);
 
 		/** @var InputfieldText $field */
 		$field = $modules->get('InputfieldText');
 		$field->name = 'javascript_prefix';
-		$field->label = __('JS prefix');
+		$field->label = $this->_('JS prefix');
 		$field->columnWidth = 33;
 		$field->value = $data['javascript_prefix'];
-		$field->description = __('The prefix of the generated combined javascript file. Allowed characters: "A-Z, a-z, 0-9 and _ -".');
+		$field->description = $this->_('The prefix of the generated combined javascript file. Allowed characters: "A-Z, a-z, 0-9 and _ -".');
 		$fieldset->add($field);
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'development_mode';
-		$field->label = __('Development mode');
+		$field->label = $this->_('Development mode');
 		$field->columnWidth = 33;
 		$field->value = $data['development_mode'];
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->description = __('Enable development mode to prevent browser caching and not minify HTML source code or CSS/JS files.');
+		$field->description = $this->_('Enable development mode to prevent browser caching and not minify HTML source code or CSS/JS files.');
 		$fieldset->add($field);
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
 		$field->name = 'directory_traversal';
-		$field->label = __('Allow Directory Traversal');
+		$field->label = $this->_('Allow Directory Traversal');
 		$field->columnWidth = 34;
 		$field->value = $data['directory_traversal'];
 		if ((int) $field->value === 1) $field->attr('checked', 'checked');
-		$field->description = __('Enable the directory traversal option to make it possible to add files from outside of the template folders. (../)');
+		$field->description = $this->_('Enable the directory traversal option to make it possible to add files from outside of the template folders. (../)');
 		$fieldset->add($field);
 
 		$cacheInfo = self::getNumberOfAssetsCacheFiles();
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
 		$field->columnWidth = 33;
-		$field->label = __('Cache control');
-		$field->description = __('Here you can delete minified JS and CSS files. Note: this will also empty the template cache!').'<br><br>';
+		$field->label = $this->_('Cache control');
+		$field->description = $this->_('Here you can delete minified JS and CSS files. Note: this will also empty the template cache!').'<br><br>';
 		$field->entityEncodeText = false;
-		$field->value = sprintf(__('Minified files: %s | Size: %s'), $cacheInfo['numberOfFiles'], $cacheInfo['bytesTotal']);
+		$field->value = sprintf($this->_('Minified files: %s | Size: %s'), $cacheInfo['numberOfFiles'], $cacheInfo['bytesTotal']);
 
 				/** @var InputfieldButton $field_button */
 				$field_button        = $modules->get('InputfieldButton');
 				$field_button->name  = 'empty_cache';
-				$field_button->value = __('Empty cache');
+				$field_button->value = $this->_('Empty cache');
 				$field_button->href  = 'edit?name=' . self::MODULENAME . '&cache=clear';
 
 		$field->add($field_button);
@@ -567,19 +575,19 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var InputfieldText $field */
 		$field = $modules->get('InputfieldText');
 		$field->name = 'domain_sharding';
-		$field->label = __('Domain sharding');
+		$field->label = $this->_('Domain sharding');
 		$field->columnWidth = 50;
 		$field->value = $data['domain_sharding'];
-		$field->description = __('To speed up the download of stylesheets and javascripts, this can be made available via a second subdomain (parallel download and Cookieless domain). The second subdomain (e.g., static.mysite.com) must also point to the web root directory of ProcessWire. Leave the field blank to disable this option.');
+		$field->description = $this->_('To speed up the download of stylesheets and javascripts, this can be made available via a second subdomain (parallel download and Cookieless domain). The second subdomain (e.g., static.mysite.com) must also point to the web root directory of ProcessWire. Leave the field blank to disable this option.');
 		$fieldset->add($field);
 
 		/** @var InputfieldText $field */
 		$field = $modules->get('InputfieldText');
 		$field->name = 'domain_sharding_ssl';
-		$field->label = __('Domain sharding (SSL)');
+		$field->label = $this->_('Domain sharding (SSL)');
 		$field->columnWidth = 50;
 		$field->value = $data['domain_sharding_ssl'];
-		$field->description = __('To speed up the download of stylesheets and javascripts, this can be made available via a second subdomain (parallel download and Cookieless domain). The second subdomain (e.g., static.mysite.com) must also point to the web root directory of ProcessWire. Leave the field blank to disable this option.');
+		$field->description = $this->_('To speed up the download of stylesheets and javascripts, this can be made available via a second subdomain (parallel download and Cookieless domain). The second subdomain (e.g., static.mysite.com) must also point to the web root directory of ProcessWire. Leave the field blank to disable this option.');
 		$fieldset->add($field);
 
 		$wrapper->add($fieldset);
@@ -600,8 +608,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
-		$field->label = __('How to use AIOM+');
-		$field->description = __('Quick introduction to the module and how you use it. See README.md for full documentation.');
+		$field->label = $this->_('How to use AIOM+');
+		$field->description = $this->_('Quick introduction to the module and how you use it. See README.md for full documentation.');
 		$field->markupText = (string) file_get_contents($modulePath . 'doc/how-to-use.html');
 		$fieldset->add($field);
 
@@ -623,7 +631,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
-		$field->label = __('Readme for AIOM+');
+		$field->label = $this->_('Readme for AIOM+');
 		$readme = (string) file_get_contents($modulePath . 'README.md');
 		$readme = $field->entityEncode($readme, Inputfield::textFormatMarkdown);
 		$field->value = $readme;
@@ -683,8 +691,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$template = $page->template;
 
 		if ($template->name === 'admin') {
-			if ($input->get('cache') === 'clear') self::clearAssetsCacheFromBackend();
-			if ($input->get('pagecache') === 'clear') self::clearAiomCacheFromBackend();
+			if ($input->get('cache') === 'clear') $this->clearAssetsCacheFromBackend();
+			if ($input->get('pagecache') === 'clear') $this->clearAiomCacheFromBackend();
 		}
 
 		if ($input->get('name') === $this->className()) {
@@ -732,10 +740,10 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * concatenated with others, and written into a single cached asset file.
 	 * Returns the public URL to the generated asset.
 	 *
-	 * @param string|array<int,string>|FilenameArray $javascripts
-	 *     A JavaScript file path or array of file paths relative to the templates
-	 *     directory. Paths and remote URLs must be trusted application input;
-	 *     never pass request-controlled values.
+	 * @param string|AssetFiles|FilenameArray $javascripts
+	 *     A JavaScript file path, a FilenameArray, or an array of paths and
+	 *     conditional loading rules. Paths and remote URLs must be trusted
+	 *     application input; never pass request-controlled values.
 	 * @return string
 	 *     Public URL to the combined and minified JavaScript file eg.
 	 *     `/site/assets/aiom/js_1f259989ada30d54ea095abce48b228c.js`
@@ -757,12 +765,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	public static function JS($javascripts) {
 		if (empty($javascripts)) throw new WireException('There were no javascript files specified to minify.');
 
-		// support for FilenameArray eg. $config->scripts
-		if ($javascripts instanceof FilenameArray) {
-			$javascripts = (array) $javascripts->getIterator(); // Convert to array
-		}
-
-		$javascripts = (array) $javascripts;
+		$javascripts = self::normalizeAssetFiles($javascripts);
 		$isDev       = (bool) self::$configData['development_mode'] == 1;
 
 		if ($isDev) {
@@ -833,10 +836,9 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * virtual host configurations, import directories are adjusted to keep
 	 * relative `@import` paths functional.
 	 *
-	 * @param string|array<int,string>|FilenameArray $stylesheets
-	 *     A stylesheet path (e.g. `"css/main.css"`) or a list of stylesheet
-	 *     paths relative to the template directory. A ProcessWire `FilenameArray`
-	 *     (such as `$config->styles`) is also supported. Paths and remote URLs
+	 * @param string|AssetFiles|FilenameArray $stylesheets
+	 *     A stylesheet path (e.g. `"css/main.css"`), a FilenameArray (such as
+	 *     `$config->styles`), or an array of paths and conditional loading rules. Paths and remote URLs
 	 *     must be trusted application input; never pass request-controlled values.
 	 * @param array<string,string>|null $lessVars
 	 *     Optional LESS variables to inject when compiling `.less` files.
@@ -863,12 +865,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	public static function CSS($stylesheets, $lessVars = null) {
 		if (empty($stylesheets)) throw new WireException('There were no stylesheet files specified to minify.');
 
-		// Support passing of $config->styles as argument which is of type FilenameArray
-		if ($stylesheets instanceof FilenameArray) {
-			$stylesheets = (array) $stylesheets->getIterator(); // Convert to array
-		}
-
-		$stylesheets = (array) $stylesheets;
+		$stylesheets = self::normalizeAssetFiles($stylesheets);
 		$isDev       = (bool) self::$configData['development_mode'] == 1;
 		$config      = wire()->config;
 
@@ -1172,12 +1169,25 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
+	 * Normalize a path, an asset array, or a FilenameArray for fileArray().
+	 *
+	 * @param string|AssetFiles|FilenameArray $assets
+	 * @return AssetFiles
+	 */
+	private static function normalizeAssetFiles($assets): array {
+		if (!$assets instanceof FilenameArray) return (array) $assets;
+
+		$files = [];
+		foreach ($assets as $filename) {
+			if (is_string($filename)) $files[] = $filename;
+		}
+		return $files;
+	}
+
+	/**
 	 * Builds an array of file-info entries for the given asset files.
 	 *
-	 * @param array<int, string|array{
-	 *     loadOn?: string,
-	 *     files?: string|array<int, string>
-	 * }> $asset_files List of asset file paths or conditional-loading rules
+	 * @param AssetFiles $asset_files List of asset file paths or conditional-loading rules
 	 * @param string|array<int,string> $extension Allowed file extension(s)
 	 * @param bool $checkRemote Whether to check remote asset availability. False is
 	 *     used only for an optimistic cache lookup; its result must not be read
@@ -1461,7 +1471,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *
 	 * @return void
 	 */
-	private static function clearAssetsCacheFromBackend() {
+	private function clearAssetsCacheFromBackend() {
 		// When assets cache dir /site/assets/aiom/, where minified CSS/JS files reside, is cleared,
 		// you also have to clear the pages cache dir /site/assets/cache/Page/ where cached
 		// pages (created by PageRender module) are stored, since referenced assets files no longer exist.
@@ -1470,8 +1480,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		// cache.json file and also containing folder (maintenance).
 
 		$numRemoved = self::clearAssetsCache(true);
-		wire()->message(sprintf(__("Deleted %s cache file(s)."), $numRemoved));
-		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf(__("Deleted %s cache file(s)."), $numRemoved)));
+		wire()->message(sprintf($this->_("Deleted %s cache file(s)."), $numRemoved));
+		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf($this->_("Deleted %s cache file(s)."), $numRemoved)));
 
 		// redirect to module configuration.
 		$url = wire()->modules->getModuleEditUrl(self::MODULENAME);
@@ -1485,13 +1495,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *
 	 * @return void
 	 */
-	private static function clearAiomCacheFromBackend() {
+	private function clearAiomCacheFromBackend() {
 		$numRemoved = self::clearAiomCache();
 
 		// delete pages cache too
 		$numRemoved += self::clearPagesCache();
-		wire()->message(sprintf(__("Deleted %s cache file(s) in total."), $numRemoved));
-		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf(__("Deleted %s cache file(s) in total."), $numRemoved)));
+		wire()->message(sprintf($this->_("Deleted %s cache file(s) in total."), $numRemoved));
+		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf($this->_("Deleted %s cache file(s) in total."), $numRemoved)));
 
 		// redirect to module configuration
 		$url = wire()->modules->getModuleEditUrl(self::MODULENAME);
@@ -1740,15 +1750,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$htmlChanged = true;
 		}
 
-		if (self::$configData['cache_enable'] == 1 && $this->isPageCachable($page)) {
+		$cacheable = $this->isPageCachable($page);
+		if (self::$configData['cache_enable'] == 1 && $cacheable) {
 			$this->createCache($page);
 		}
 
-		/** @var Template $template */
-		$template = $page->template;
-
 		//if template has caching enabled, pageRender method already saved the cache file
-		if ($htmlChanged && $template->cache_time > 0) {
+		if ($htmlChanged && $cacheable) {
 			//wire()->session->PageRenderNoCachePage == $page->id
 			$cacheFile = $this->getCacheFileObject($page);
 			@$cacheFile->save($html);
@@ -1805,7 +1813,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *     containing an asset attribute (e.g., <link>, <script>). Each match becomes
 	 *     one processing unit for the inner callback.
 	 * @param string $attrName Name of the HTML attribute "href" or "src".
-	 * @param string $methodName Name of a class method ("CSS", "JS", etc.) that rewrites the path.
+	 * @param 'CSS'|'JS' $methodName Name of the method that rewrites the path.
 	 *     Will be called as:  self::{$methodName}($path)
 	 * @return string
 	 *     The HTML content with updated asset paths, excluding:
@@ -2036,7 +2044,12 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$cacheFileObj = $this->getCacheFileObject($page);
 		$cacheFileStr = (string) $cacheFileObj;
 		$cacheTime = (int) $template->cache_time;
+
+		// the _aiomCacheDeadline can be populated by templates files or any other source
+		$deadline = $page->get('_aiomCacheDeadline');
 		$cacheExpireTime = time() + $cacheTime;
+		if (is_int($deadline)) $cacheExpireTime = min($cacheExpireTime, $deadline);
+
 		$cacheExpireDate = date("Y-m-d H:i:s", $cacheExpireTime); //not used
 		$tplFiles = $this->getTemplateFiles($page);
 
@@ -2073,7 +2086,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @param int $inputSeconds
 	 * @return string
 	 */
-	private static function seconds2human($inputSeconds) {
+	private function seconds2human($inputSeconds) {
 		$inputSeconds = (int)$inputSeconds;
 
 		$secondsInAMinute = 60;
@@ -2106,12 +2119,12 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		foreach ($units as $unit => $amount) {
 			if (!$amount) continue;
 			$u = $amount === 1 ? $unit : "{$unit}s";
-			$out[] = "{$amount} " . self::getUnit($u);
+			$out[] = "{$amount} " . $this->getUnit($u);
 		}
 
 		//if everything was zero (e.g., input was 0 or <1 sec), ensure "0 sec"
 		if (!$out) {
-			return '0 ' . self::getUnit('seconds');
+			return '0 ' . $this->getUnit('seconds');
 		}
 
 		return implode(' ', $out);
@@ -2124,16 +2137,16 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @param string $key
 	 * @return string
 	 */
-	private static function getUnit($key) {
+	private function getUnit($key) {
 		$units = [
-			'day' => __('day'),
-			'hour' => __('hour'),
-			'minute' => __('min'),
-			'second' => __('sec'),
-			'days' => __('days'),
-			'hours' => __('hours'),
-			'minutes' => __('min'),
-			'seconds' => __('sec'),
+			'day' => $this->_('day'),
+			'hour' => $this->_('hour'),
+			'minute' => $this->_('min'),
+			'second' => $this->_('sec'),
+			'days' => $this->_('days'),
+			'hours' => $this->_('hours'),
+			'minutes' => $this->_('min'),
+			'seconds' => $this->_('sec'),
 		];
 
 		return $units[$key] ?? '';

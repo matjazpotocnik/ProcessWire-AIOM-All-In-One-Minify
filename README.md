@@ -119,6 +119,21 @@ but a session that simply times out leaves the cookie behind, so such visitors a
 cache until it expires. It also won't work for POST requests or GET requests with parameters. When a page is
 served from the AIOM+ cache `data-cache='AIOM'` will be added to the `<body>` or `<html>` tag. 
 
+### Per-page cache deadline
+
+A page can change just because time passes. For example, a page that lists today's events should not keep showing yesterday's list after midnight. With AIOM+ template caching enabled, you can keep the template's usual cache time and give that page an earlier expiry when needed.
+
+Set `_aiomCacheDeadline` on the current `$page` while rendering it. Pass an **integer Unix timestamp** (seconds since the Unix epoch), not a duration or a date string. For a list that changes at midnight in the site's configured timezone:
+
+~~~php
+$nextMidnight = new \DateTimeImmutable('tomorrow midnight');
+$page->setQuietly('_aiomCacheDeadline', $nextMidnight->getTimestamp());
+~~~
+
+AIOM+ reads the deadline from the page in memory. `set()` would work too, but `setQuietly()` avoids tracking the deadline as a page change. No custom field or `$page->save()` is needed.
+
+AIOM+ uses whichever comes first: the normal template expiry or the deadline. With a one-hour cache, a page rendered at 23:50 expires at midnight; one rendered at 14:00 still expires at 15:00. At or after expiry, AIOM+ stops serving that entry on the next eligible request. An unset or non-integer deadline leaves the normal expiry unchanged. This setting does not affect cached CSS or JavaScript.
+
 <a name='minification'></a>
 ## Minification ##
 

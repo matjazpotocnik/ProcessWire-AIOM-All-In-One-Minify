@@ -1,5 +1,8 @@
 ## Changelog
 
+### 4.1.2
+* **Feature:** Templates can set [`_aiomCacheDeadline`](README.md#per-page-cache-deadline) to expire a page's AIOM+ cache at a known time, such as midnight. The deadline can shorten the template's cache lifetime but never extend it.
+
 ### 4.1.1
 * **Security:** Hardened the page cache against path-traversal attempts and improved automatic detection of the site root.
 * **Security:** Assets referenced from the templates folder are now kept inside that folder, blocking attempts to read files outside of it (unless the "directory traversal" option is enabled).
