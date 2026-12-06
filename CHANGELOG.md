@@ -1,5 +1,9 @@
 ## Changelog
 
+### 4.1.3
+* **Fix:** Automatic CSS and JS minification skips assets AIOM+ has already generated.
+* **Improvement:** Log newly written asset, with the path and size in bytes of each source and the generated file.
+
 ### 4.1.2
 * **Feature:** Templates can set [`_aiomCacheDeadline`](README.md#per-page-cache-deadline) to expire a page's AIOM+ cache at a known time, such as midnight. The deadline can shorten the template's cache lifetime but never extend it.
 

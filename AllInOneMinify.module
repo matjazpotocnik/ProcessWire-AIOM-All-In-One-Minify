@@ -68,7 +68,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		return [
 			'title' => __('AIOM+ Asset Minifier & Page Cacher'),
-			'version' => '4.1.2',
+			'version' => '4.1.3',
 			'author' => 'David Karich & Conclurer GbR, matjazpotocnik, kixe, Philzen, TomS, gingebaker, janKir, gr4y and others',
 			'summary' => __('Automatically parses, minifies, and combines CSS, LESS, and JS files. Minifies HTML output on the fly. Enhances template caching to speed up the site.'),
 			'href' => 'https://github.com/matjazpotocnik/ProcessWire-AIOM-All-In-One-Minify',
@@ -795,6 +795,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			self::clearPagesCache();
 
 			$js = '';
+			$sources = [];
 			foreach ($fileList as $javascript) {
 				//bd($javascript, "JS() processing javascript");
 				$jsFileName = $javascript['absolute_path'];
@@ -803,6 +804,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 					self::log("ERROR: unable to read $jsFileName");
 					continue;
 				}
+
+				if (!$isDev) $sources[] = $jsFileName . ' (' . strlen($content) . ' bytes)';
 
 				if (!$isDev && !self::isMinified($jsFileName)) {
 					$content = self::minifyJS($content);
@@ -818,7 +821,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 				return '';
 			}
 
-			self::writeCacheFile($cachePath, $js);
+			self::writeCacheFile($cachePath, $js, $sources);
 		}
 
 		return self::buildAssetUrl($cacheFile, $isDev);
@@ -896,6 +899,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			self::clearPagesCache();
 
 			$css = '';
+			$sources = [];
 
 			// Use a helper variable to hold the 'mixed' data from the superglobal
 			$scriptName = self::toString($_SERVER['SCRIPT_NAME'] ?? ''); // /index.php
@@ -913,6 +917,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 					self::log("ERROR: unable to read $cssFileName");
 					continue;
 				}
+
+				if (!$isDev) $sources[] = $cssFileName . ' (' . strlen($content) . ' bytes)';
 
 				// If LESS file then run LESS parser.
 				if ($stylesheet['file_extension'] === 'less') {
@@ -948,7 +954,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 				return '';
 			}
 
-			self::writeCacheFile($cachePath, $css);
+			self::writeCacheFile($cachePath, $css, $sources);
 		}
 
 		return self::buildAssetUrl($cacheFile, $isDev);
@@ -987,19 +993,23 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Write generated asset content to cache and apply permissions.
+	 * Write generated asset content to cache and log successful builds in normal mode.
 	 *
 	 * @param string $cachePath Absolute cache file path.
 	 * @param string $content Generated JS/CSS content.
+	 * @param list<string> $sources Source paths with byte counts, empty in development mode.
 	 * @return void
 	 */
-	private static function writeCacheFile($cachePath, $content) {
-		if (@file_put_contents($cachePath, self::generatorInformation($content), LOCK_EX) !== false) {
-			/** @phpstan-ignore-next-line */
-			if (self::DEBUG) self::log("$cachePath created");
-			@wireChmod($cachePath);
-		} else {
+	private static function writeCacheFile($cachePath, $content, array $sources) {
+		$bytesWritten = @file_put_contents($cachePath, self::generatorInformation($content), LOCK_EX);
+		if ($bytesWritten === false) {
 			self::log("ERROR: file_put_contents($cachePath) failed");
+			return;
+		}
+
+		@wireChmod($cachePath);
+		if ($sources !== []) {
+			self::log('Generated asset from ' . implode(', ', $sources) . " -> $cachePath ($bytesWritten bytes)");
 		}
 	}
 
@@ -1822,18 +1832,18 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *     - paths already inside the cache directory.
 	 */
 	private static function processAssets($html, $tagPattern, $attrName, $methodName) {
-		$cdir = self::$assetsCacheDir;
+		$cacheUrl = wire()->config->urls->assets . self::CACHEDIR . '/';
 
-		return preg_replace_callback($tagPattern, function ($tagMatch) use ($attrName, $methodName, $cdir) {
+		return preg_replace_callback($tagPattern, function ($tagMatch) use ($attrName, $methodName, $cacheUrl) {
 			$fullTag = $tagMatch[0];
 			// (?<![\w-]) prevents matching data-href/data-src etc.
 			$attrPattern = '/(?<![\w-])' . $attrName . '\s*=\s*(["\']?)(?P<path>[^"\'\s>]+)\1/i';
 
-			return preg_replace_callback($attrPattern, function ($attrMatch) use ($cdir, $methodName) {
+			return preg_replace_callback($attrPattern, function ($attrMatch) use ($cacheUrl, $methodName) {
 				$path = $attrMatch['path'];
 
-				// skip over files already in cache and ignore remote files
-				if (strpos($path, $cdir) !== false || self::isRemote($path)) {
+				// Match the public cache URL in HTML and leave remote files alone.
+				if (strpos($path, $cacheUrl) === 0 || self::isRemote($path)) {
 					return $attrMatch[0];
 				}
 
