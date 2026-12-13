@@ -1,5 +1,8 @@
 ## Changelog
 
+### 4.1.4
+* **Improvement:** Preserve white space in value|placeholder|title|alt|data attributes.
+
 ### 4.1.3
 * **Fix:** Automatic CSS and JS minification skips assets AIOM+ has already generated.
 * **Improvement:** Log newly written asset, with the path and size in bytes of each source and the generated file.
