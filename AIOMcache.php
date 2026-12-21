@@ -1,7 +1,7 @@
 <?php
 
 // A file should declare new symbols (classes, functions, constants, etc.) and cause no other side effects.
-// This warning is issued as AIOMCache::cache(); is called at the and
+// This warning is issued as AIOMCache::cache(); is called at the end
 // phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
 
 // Each class must be in a namespace of at least one level
@@ -26,25 +26,61 @@ class AIOMcache
     private static $logFile;
 
     /**
-     * Serve the requested page if cached and not expired
+     * Serve the requested page if cached and not expired.
+     * Optional lists tell AIOM not to use the cache:
+     * page paths, request-header values, and URL endings.
      *
-     * @author Matjaž Potočnik
+     * @author Matjaž Potočnik, AI
+     * @param array<mixed> $aiom Optional lists of paths, request headers and URL suffixes to skip.
      * @return bool false if content is not served from cache
      *
      */
-    public static function cache()
+    public static function cache(array $aiom = [])
     {
+        // By default AIOM+ skips serving from cache when the Accept header contains
+        // text/markdown or the path ends in /index.md.
+        //
+        // To change a default, define the optional $aiom settings array just before
+        // the include_once that loads this file. Put it in your root index.php,
+        // PHP prepend file, or active ProcessWire config file, depending on your setup.
+        // Example: $aiom['aiomNoCachePaths'] = ['/news/']
+
+        $paths = $aiom['aiomNoCachePaths'] ?? [];
+        $headers = $aiom['aiomNoCacheHeaders'] ?? ['HTTP_ACCEPT' => 'text/markdown'];
+        $suffixes = $aiom['aiomNoCacheSuffixes'] ?? ['/index.md'];
+        if (!is_array($headers) || !is_array($suffixes) || !is_array($paths)) return false;
+
+        foreach ($headers as $header => $value) {
+            if (is_string($value) && $value !== '' && stripos(self::toString($_SERVER[$header] ?? ''), $value) !== false) {
+                return false;
+            }
+        }
+
+        // Use the URL the browser asked for, because a rewrite can hide /index.md.
+        if ($suffixes) {
+            $requestPath = parse_url(self::toString($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+            if (!is_string($requestPath)) return false;
+            foreach ($suffixes as $suffix) {
+                if (is_string($suffix) && $suffix !== '' && str_ends_with($requestPath, $suffix)) {
+                    return false;
+                }
+            }
+        }
+
         self::$rootPath = self::getRootPath();
         self::$aiomCachePath = self::$rootPath . '/site/assets/cache/aiom/';
         self::$logFile = self::$rootPath . '/site/assets/logs/aiom.txt';
 
         $query_string = self::toString($_SERVER['QUERY_STRING'] ?? '');
 
-        //return if not a guest, request method is not GET, query string is not a simple
-        //cache URL (?it=... with no '&' and no 'it=processwire'), or caching not enabled
+        // Do not use the cache when ProcessWire login/security cookies are present,
+        // when this is not a GET request, when it is AJAX, when the query string has
+        // extra parts, or when AIOM caching is off.
+        // The usual rewritten query is just ?it=some/page/.
         if (
             isset($_COOKIE['wire_challenge']) || isset($_COOKIE['wires_challenge']) ||
             ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' ||
+            ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest' ||
             ($query_string !== '' &&
                 (strpos($query_string, 'it=') !== 0 || strpos($query_string, '&') !== false || strpos($query_string, 'it=processwire') !== false)
             ) ||
@@ -57,6 +93,8 @@ class AIOMcache
         $it = self::toString($_GET['it'] ?? '');
         if (strpos($it, '..') !== false) return false;
         $it = trim($it, '/');
+        $path = $it === '' ? '/' : '/' . $it . '/';
+        if (in_array($path, $paths, true)) return false;
         if ($it !== '') $it .= '/';
 
         $aiomCacheFile = self::$aiomCachePath . $it . 'cache.json';
@@ -64,8 +102,8 @@ class AIOMcache
         //some general logging, uncomment only for debugging
         //self::log("cache INFO: it: $it, queryString: " . $query_string);
 
-        //check if AIOM cache file exist
-        //this also serve as a way to "sanitize" $it
+        // If the AIOM cache file is missing, let PW handle the request.
+        // This check also stops odd $it values from going further.
         if (!is_file($aiomCacheFile) || !is_readable($aiomCacheFile)) {
             //self::log("cache MISS: /$it no cache file $aiomCacheFile");
             return false;
@@ -97,7 +135,8 @@ class AIOMcache
         //check if page cache file expired
         if ($pageCacheExpireTime <= time()) {
             //self::log("cache INFO: $pageCacheFile expired");
-            self::removeCacheFile($aiomCacheFile);
+            // leave cache.json here for now, we needs the time inside it to see that this saved page
+            // is too old and we need to make a fresh one.
             return false;
         }
 
@@ -114,7 +153,7 @@ class AIOMcache
             }
         }
 
-        //now return content from the page cache file
+        //read the saved html from the page cache file
         $out = @file_get_contents($pageCacheFile);
 
         if ($out === false || $out === '') {
@@ -124,12 +163,23 @@ class AIOMcache
             return false;
         }
 
-        //we have a content, serve it
+        //we have a content, send it
         //$len = @mb_strlen($out, 'UTF-8');
         self::rewrite($out);
-        //self::log(sprintf('cache HIT: /%s serving %s (%d bytes)', $it, $pageCacheFile, $len));
+        //self::log(sprintf('cache HIT: /%s sending %s (%d bytes)', $it, $pageCacheFile, $len));
 
         header('X-AIOM-Cache: HIT');
+
+        // Older cache files don't contain HTTP headers.
+        // If headers are available, send only Vary and Link.
+        $headers = $aiomCacheFileArr[5] ?? [];
+        if (is_array($headers)) {
+            foreach ($headers as $header) {
+                if (is_string($header) && preg_match('/^(?:Vary|Link):[^\r\n\x00]+$/iD', $header)) {
+                    header($header, false);
+                }
+            }
+        }
         /*
         if ($pageCacheExpireFilemtime > 0) {
             header('Last-Modified: ' . gmdate('D, d M Y H:i:s', $pageCacheExpireFilemtime) . ' GMT');
@@ -140,7 +190,7 @@ class AIOMcache
     }
 
     /**
-     * Get root path, check it, and optionally auto-detect it if not provided
+     * Get root path
      * Taken from /wire/core/ProcessWire.php
      *
      * @author Ryan Cramer, modified by Matjaž Potočnik
@@ -171,223 +221,59 @@ class AIOMcache
             $rootPath = str_replace(DIRECTORY_SEPARATOR, '/', $rootPath);
         }
 
-        //MP remove trailing / to be consistent with $_SERVER['DOCUMENT_ROOT']
+        //remove trailing / to be consistent with $_SERVER['DOCUMENT_ROOT']
         return rtrim($rootPath, '/');
     }
 
     /**
-     * Remove given $line from $chunk and add counter to end of $line indicating quantity that was removed
-     * Taken from /wire/core/FileLog.php
+     * Open and lock a file, with two short retries if it is busy.
      *
-     * @author Ryan Cramer
-     * @param string $line
-     * @param string $chunk
-     * @param int $chunkSize
-     * @return void
-     * @since 3.0.143
+     * @return resource|false
      */
-    private static function removeLineFromChunk(&$line, &$chunk, $chunkSize)
+    private static function openLockedFile(string $filename, string $mode)
     {
-
-        $qty = 0;
-        $chunkLines = explode("\n", $chunk);
-
-        foreach ($chunkLines as $key => $chunkLine) {
-            $x = 1;
-            if ($key === 0 && strlen($chunk) >= $chunkSize) continue; // skip first line since it’s likely a partial line
-
-            // check if line appears in this chunk line
-            if (strpos($chunkLine, $line) === false) continue;
-
-            // check if line also indicates a previous quantity that we should add to our quantity
-            if (strpos($chunkLine, ' ^+') !== false) {
-                [$chunkLine, $n] = explode(' ^+', $chunkLine, 2);
-                if (ctype_digit($n)) $x += (int) $n;
-            }
-
-            // verify that these are the same line
-            if (strpos(trim($chunkLine) . "\n", trim($line) . "\n") === false) continue;
-
-            // remove the line
-            unset($chunkLines[$key]);
-
-            // update the quantity
-            $qty += $x;
+        $fp = false;
+        for ($try = 0; $try <= 2; $try++) {
+            if ($try > 0) usleep(100);
+            if (!$fp) $fp = @fopen($filename, $mode);
+            if ($fp && flock($fp, LOCK_EX)) return $fp;
         }
 
-        if ($qty !== 0) {
-            // append quantity to line, i.e. “^+2” indicating 2 more indentical lines were above
-            $chunk = implode("\n", array_values($chunkLines));
-            $line .= ' ^+' . $qty;
-        }
+        if ($fp) fclose($fp);
+        return false;
     }
 
-	/**
-	 * Obtain stable lock for this log file pathname
-	 *
-	 * @param int $maxTries
-	 * @param int $maxTriesDelay
-	 * @return resource|false
-	 *
-	 */
-	private static function lockLogFile($maxTries, $maxTriesDelay)
-    {
-		if(!self::$logFile) return false;
-		$lockFile = self::$logFile . '.lock';
-		$isNew = !file_exists($lockFile);
-		$fp = fopen($lockFile, 'c');
-		if(!$fp) return false;
-		for($tries = 0; $tries <= $maxTries; $tries++) {
-			if(flock($fp, LOCK_EX)) {
-				if($isNew) @chmod($lockFile, 0644);
-				return $fp;
-			}
-			usleep($maxTriesDelay);
-		}
-		fclose($fp);
-		return false;
-	}
-
     /**
-     * Save the given log entry string
-     * Taken from /wire/core/FileLog.php
+     * Write to aiom.txt before ProcessWire starts.
+     * Based on /wire/core/Log/FileLog.php.
      *
      * @author Ryan Cramer, modified by Matjaž Potočnik
-     * @param string $str
-     * @param array<string, int|bool> $options options to modify behavior (Added 3.0.143)
-     *  - `allowDups` (bool): Allow duplicating same log entry in same runtime/request? (default=true)
-     *  - `mergeDups` (int): Merge previous duplicate entries that also appear near end of file?
-     *     To enable, specify int for quantity of bytes to consider from EOF, value of 1024 or higher (default=0, disabled)
-     *  - `maxTries` (int): If log entry fails to save, maximum times to re-try (default=20)
-     *  - `maxTriesDelay` (int): Micro seconds (millionths of a second) to delay between re-tries (default=2000)
-     * @return bool Success state: true if log written, false if not.
-     *
      */
-    private static function log($str, $options = [])
+    private static function log(string $str): bool
     {
-
         $logFile = self::$logFile;
-        //@file_put_contents($logFile, date("Y-m-d H:i:s") . "\t" . $str . "\r\n", FILE_APPEND);
-        //return;
-
-        $defaults = [
-            'mergeDups' => 0,
-            'allowDups' => true,
-            'maxTries' => 2, //MP 20
-            'maxTriesDelay' => 100, //MP 2000
-        ];
-        $delimeter = "\t";
-
         if (!$logFile) return false;
 
-        $options = array_merge($defaults, $options);
-        $ts = date("Y-m-d H:i:s");
-        $line = $delimeter . $str; // log entry, excluding timestamp
-        $hasLock = false; // becomes true when lock obtained
-        $fp = false; // becomes resource when file is open
-        $lockFp = false; // stable lock for log pathname
-        $maxTriesDelay = (int) $options['maxTriesDelay'];
-        $maxTries = (int) $options['maxTries'];
+        // Use the same lock as ProcessWire when it replaces or trims the log.
+        $lockFile = $logFile . '.lock';
+        $newLock = !file_exists($lockFile);
+        $lock = self::openLockedFile($lockFile, 'c');
+        if (!$lock) return false;
 
-        // if we've already logged this during this instance, then don't do it again
-        //MP if(!$options['allowDups'] && isset($this->itemsLogged[$hash])) return true;
+        try {
+            if ($newLock) @chmod($lockFile, 0644);
+            $newLog = !file_exists($logFile);
+            $fp = self::openLockedFile($logFile, 'a');
+            if (!$fp) return false;
 
-        $lockFp = self::lockLogFile($maxTries, $maxTriesDelay);
-		if(!$lockFp) {
-			return false;
-		}
-
-        // determine write mode
-        $mode = file_exists($logFile) ? 'a' : 'w';
-        if ($mode === 'a' && $options['mergeDups']) {
-            $mode = 'r+';
-        }
-
-        // open the log file
-        for ($tries = 0; $tries <= $maxTries; $tries++) {
-            $fp = fopen($logFile, $mode);
-            if ($fp) {
-                break;
-            }
-
-            // if unable to open for reading/writing, see if we can open for append instead
-            if ($mode === 'r+' && $tries > ($maxTries / 2)) {
-                $mode = 'a';
-            }
-
-            usleep($maxTriesDelay);
-        }
-
-        // if unable to open, exit now
-        if (!$fp) {
-            flock($lockFp, LOCK_UN);
-		    fclose($lockFp);
-            return false;
-        }
-
-        // obtain a lock
-        for ($tries = 0; $tries <= $maxTries; $tries++) {
-            $hasLock = flock($fp, LOCK_EX);
-            if ($hasLock) {
-                break;
-            }
-
-            usleep($maxTriesDelay);
-        }
-
-        // if unable to obtain a lock, we cannot write to the log
-        if (!$hasLock) {
+            $line = date('Y-m-d H:i:s') . "\t" . $str . PHP_EOL;
+            $written = fwrite($fp, $line);
             fclose($fp);
-            flock($lockFp, LOCK_UN);
-		    fclose($lockFp);
-            return false;
+            if ($newLog) @chmod($logFile, 0644);
+            return $written === strlen($line);
+        } finally {
+            fclose($lock);
         }
-
-        // if opened for reading and writing, merge duplicates of $line
-        if ($mode === 'r+' && $options['mergeDups']) {
-            // do not repeat the same log entry in the same chunk
-            $chunkSize = (int) $options['mergeDups'];
-            if ($chunkSize < 1024) $chunkSize = 1024;
-            fseek($fp, -1 * $chunkSize, SEEK_END);
-            $chunk = fread($fp, $chunkSize);
-            $chunk = $chunk === false ? '' : $chunk;
-            // check if our log line already appears in the immediate earlier chunk
-            if (strpos($chunk, $line) !== false) {
-                // this log entry already appears 1+ times within the last chunk of the file
-                // remove the duplicates and replace the chunk
-                $chunkLength = strlen($chunk);
-                self::removeLineFromChunk($line, $chunk, $chunkSize);
-                fseek($fp, 0, SEEK_END);
-                $oldLength = ftell($fp);
-                $newLength = max(0, $oldLength - $chunkLength);
-                ftruncate($fp, $newLength);
-                fseek($fp, 0, SEEK_END);
-                fwrite($fp, (string) $chunk);
-            }
-        } else {
-            // already at EOF because we are appending or creating
-        }
-
-        // add the log line
-        $result = fwrite($fp, $ts . $line . PHP_EOL);
-
-        // release the lock and close the file
-        flock($fp, LOCK_UN);
-        fclose($fp);
-
-        //MP if($result && !$options['allowDups']) $this->itemsLogged[$hash] = true;
-
-        // if we were creating the file, make sure it has the right permission
-        if ($mode === 'w') {
-            @chmod($logFile, 0644); //MP
-            //$files = $this->wire('files'); /** @var WireFileTools $files */
-            //$files->chmod($logFile);
-        }
-
-        flock($lockFp, LOCK_UN);
-		fclose($lockFp);
-
-        return (int) $result > 0;
     }
 
     /**
@@ -431,7 +317,7 @@ class AIOMcache
     }
 
     /**
-     * Returns the given value as a string, or an empty string if it is not a string.
+     * Returns the given value as a string, or an empty string otherwise.
      *
      * This utility ensures safe string usage in contexts where PHPStan would
      * otherwise complain about mixed types (e.g., when handling superglobals,
@@ -469,4 +355,4 @@ class AIOMcache
     }
 }
 
-AIOMcache::cache();
+AIOMcache::cache(is_array($aiom ?? null) ? $aiom : []);

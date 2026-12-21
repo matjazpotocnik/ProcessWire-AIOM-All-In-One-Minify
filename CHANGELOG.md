@@ -1,5 +1,17 @@
 ## Changelog
 
+### 4.1.5
+
+* **Feature:** [Skip the early page cache](README.md#exclude-specific-requests) by URL path, request header or URL suffix. Markdown requests are excluded by default.
+* **Improvement:** Preserve the `Vary` and `Link` HTTP headers on cached pages.
+* **Fix:** AJAX requests, URL segments and alternative template files no longer replace or remove the regular page’s cache information.
+* **Fix:** Include HTML added by page hooks, even when HTML minification is disabled.
+* **Fix:** Preserve the original cache expiration time and respect earlier page deadlines and the `allowCache` option.
+* **Fix:** Recognize alternative ways of loading `AIOMcache.php`.
+* **Performance:** Minify nested page output only once, as part of the complete page.
+
+**Upgrade:** AIOM+ now requires ProcessWire 3.0.253 or later. Clear the page cache once after upgrading to refresh cached HTML and HTTP headers.
+
 ### 4.1.4
 * **Improvement:** Preserve white space in value|placeholder|title|alt|data attributes.
 
@@ -21,7 +33,7 @@
 * **Fix:** A broken or unreadable CSS/JS file is now skipped instead of breaking the whole bundle.
 * **Fix:** If all assets end up unreadable, no empty cache file is written, so the page can retry on the next request.
 * **Fix:** Cache writes that fail are now detected and logged instead of leaving a broken cache entry.
-* **Improvement:** HTML minify protects the content of `<script>`, `<style>`, `<textarea>`, `<pre>` and `<code>` elements plus framework markers (Vue, Alpine, Svelte, Knockout, etc.) from minification.
+* **Improvement:** HTML minify protects the content of `<script>`, `<style>`, `<textarea>`, `<pre>` and `<code>` elements and comments used by frameworks (Vue, Alpine, Svelte, Knockout, etc.) from minification.
 * **Improvement:** CSS minify strips ordinary comments while keeping important comments (`/*! ... */`).
 * **Improvement:** More robust asset path handling — Windows absolute paths, web-root-relative and template-relative paths resolve correctly, cache-busting parameters are stripped, and paths are normalized for consistent cache filenames.
 * **Improvement:** In normal mode, remote/CDN availability checks are skipped while the current generated bundle remains cached.

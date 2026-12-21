@@ -61,65 +61,166 @@ I never tested it.
 <a name='instalation'></a>
 ## Installation ##
 
+AIOM+ 4.1.5 requires ProcessWire 3.0.253 or later and PHP 8.1 or later.
+
 1. Copy the files for this module to /site/modules/AllInOneMinify/
 2. In admin: Modules > Refresh.
 3. Install Module "AIOM+ (All In One Minify) for CSS, LESS, JS and HTML".
 
 <a name='caching'></a>
-## Caching ##
+## Caching
 
-In ProcessWire, a template can be configured to cache its output on the front-
-end so that it only executes its PHP template-file at specific intervals (cache
-time) and delivers cached content the rest of the time. Template caching can
-reduce page render time on resource-heavy pages by serving pages from the disk
-cache rather than creating pages on every request. But caching is not that
-efficient on simple, resource-light pages. AIOM+ uses cached pages but delivers
-them more efficiently. For this to work, you must enable template caching AND
-also edit /index.php file on your webroot to include the file AIOMcache.php. I
-know modifying core ProcessWire files is not a good idea, but I don't see other
-options. index.php file rarely changes during ProcessWire upgrade, so it's not a
-big deal. Edit `/index.php` located on your webroot folder with a text editor and
-add this line **before** any ProcessWire statements:
+Caching makes your website faster. Instead of building the same page for every visitor, AIOM+ can send a saved copy. If there is no fresh copy, ProcessWire builds the page as usual.
+
+AIOM+ serves saved copies to visitors who are not logged in. You don't have to turn on minification to use caching.
+
+AIOM+ assumes that each page is served over a single protocol, either HTTP or HTTPS. If your website supports HTTPS, configure your web server to redirect HTTP requests to HTTPS before they reach PHP.
+
+### Step 1: Turn on caching for your templates
+
+1. In the ProcessWire admin, go to **Setup → Templates** and open a template.
+2. Open the **Cache** tab and turn on caching.
+3. Set **Cache Time** to how long a saved copy should last. For example, enter `3600` for one hour.
+4. Under **Cache when rendering pages for these users**, choose **Guests only**.
+5. Under **Page Save / Cache Expiration**, choose when to clear saved copies. If you're unsure, choose **Clear cache for the saved page only (default)**.
+6. Click **Save**. Repeat for each template you want to cache.
+
+### Step 2: Connect AIOM+ to your website
+
+Your website needs to load `AIOMcache.php`. Pick **only one** method:
+
+- [Method 1: Include from index.php](#method-1-include-from-indexphp) is the easiest. Start here if you're unsure.
+- [Method 2: Use PHP auto_prepend_file](#method-2-use-php-auto_prepend_file) leaves `index.php` alone but needs a PHP setting.
+- [Method 3: Include from ProcessWire configuration](#method-3-include-from-processwire-configuration) needs neither of those changes, but is slower.
+
+#### Method 1: Include from index.php
+
+Open `index.php` in the main folder of your website, next to the `site` and `wire` folders. Add this line after `namespace ProcessWire;` and before the code that starts ProcessWire, then save the file:
 
 ~~~php
-@include_once 'site/modules/AllInOneMinify/AIOMcache.php';
+include_once __DIR__ . '/site/modules/AllInOneMinify/AIOMcache.php';
 ~~~
 
-As an alternative, if you don't want or can't change index.php, the next option is to edit 
-`/site/config.php` and add this at the end of the config:
+If a ProcessWire update replaces `index.php`, add the line again.
+
+#### Method 2: Use PHP auto_prepend_file
+
+This works with PHP CGI or FastCGI when [.user.ini settings](https://www.php.net/manual/en/configuration.file.per-user.php) are enabled. If you're unsure, ask your hosting provider or use Method 1.
+
+**Create the file.** Create `aiom-prepend.php` in the `site` folder and add the code below. The `if` line makes sure AIOM+ runs only for your site's main `index.php`:
 
 ~~~php
-@include_once $config->paths->siteModules . 'AllInOneMinify/AIOMcache.php';
+<?php
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== realpath(dirname(__DIR__) . '/index.php')) return;
+
+include_once __DIR__ . '/modules/AllInOneMinify/AIOMcache.php';
 ~~~
 
-This option is not as fast as inclusion in index.php since ProcessWire is already halfway done booting,
-but it's better than nothing.
+**Tell PHP about it.** Open or create `.user.ini` in the same folder as the main `index.php`. Pick the example for your server, remove the `;` from that setting, and replace the example path with the full path to your file. Use `/` even on Windows.
 
-Next, edit the template you want to enable caching, select the _Cache_ tab and enter:
+~~~ini
+; Windows
+; auto_prepend_file = "C:/inetpub/example/site/aiom-prepend.php"
+; Linux
+; auto_prepend_file = "/var/www/example/site/aiom-prepend.php"
+; macOS
+; auto_prepend_file = "/Users/alex/Sites/example/site/aiom-prepend.php"
+~~~
 
-_Cache Status:_ Enabled, _Cache Time:_ enter the number of seconds, e.g. 3600 for an hour,
-_Page Save/Cache Expiration:_ Clear cache for the saved page only,
-_Cache when rendering pages for these users:_ Guests only
+If your site already uses a prepend file, ask a developer to add the AIOM+ code to it. Don't replace the existing setting with a second file.
 
-Finally, enable AIOM+ template caching in this module settings under the Caching tab.
+**Check and wait.** Your web server should block access to `.user.ini`. Open `https://your-website.com/.user.ini` using your own site's address. If you can read or download the file, ask your hosting provider to block it. PHP normally takes up to five minutes to pick up the setting, but your server may use a different interval.
 
-When you use template caching (with or without AIOM+) and you modify the primary template file (for
-example, basic-page.php), prepend file (_init.php) or append file, the modifications made
-to those files are not reflected on the cached page. AIOM+ can be instructed to monitor those files, and
-if they are changed, it clears the cache for the page. You can specify files to monitor by entering
-the file names in the Additional cache clear option field. Enter each file name on its own line.
-Files are relative to `/site/templates/` folder. Specify template files (alternate/prepend/append)
-as `{template_files}` and `{config_template_files}`. This monitoring of files works even if you don't
-enable AIOM+ caching.
+**To turn it off later:** Remove the setting from `.user.ini` and wait for PHP to pick up the change before deleting the prepend file. **If you delete the file first, the site may stop working!**
 
-**NOTE:** AIOM+ template caching works only for guest users (even if you setup template caching for guests
-and logged-in users), that is, it won't fire up if _wire_challenge_ or _wires_challenge_ cookie is present in
-the page request. Those cookies are set on login and persist for up to 30 days: an explicit logout removes them,
-but a session that simply times out leaves the cookie behind, so such visitors are still excluded from the AIOM+
-cache until it expires. It also won't work for POST requests or GET requests with parameters. When a page is
-served from the AIOM+ cache `data-cache='AIOM'` will be added to the `<body>` or `<html>` tag. 
+#### Method 3: Include from ProcessWire configuration
 
-### Per-page cache deadline
+This is the slowest method because ProcessWire does some startup work before it reads your site settings. Use it if you can't use either of the other methods.
+
+Open `/site/config.php`, or `/site/config-dev.php` if that file exists. Add this line after your settings, inside the PHP code. If the file ends with `?>`, put the line before it. Save the file.
+
+~~~php
+include_once $config->paths->siteModules . 'AllInOneMinify/AIOMcache.php';
+~~~
+
+### Step 3: Turn on AIOM+ caching
+
+1. In the ProcessWire admin, open the AIOM+ module settings.
+2. Open the **Caching** tab.
+3. Tick **Enable AIOM+ template caching** and click **Save**.
+
+<a name='check-whether-aiom-served-a-cached-page'></a>
+### Check that it works
+
+Open a private browser window and visit a page that uses a template you set up in Step 1. Use an address without a `?`, then reload the page. To confirm AIOM+ served a saved copy, view the page source and look for `data-cache='AIOM'` on the opening `<body>` tag or `<!--AIOM-->` at the end. You can also look for `X-AIOM-Cache: HIT` in your browser's Network tab.
+
+### Something went wrong?
+
+If the site shows an error after you edited a PHP file, undo the line you added. If you used Method 2, remove the `.user.ini` setting first and wait for PHP to pick up the change before deleting the prepend file.
+
+### Exclude specific requests
+
+Some tools ask for Markdown instead of the usual web page. Markdown is a plain-text format. By default, AIOM+ does not serve its saved HTML if the request's `Accept` header contains `text/markdown` or the address ends in `/index.md` (ignoring anything after `?`).
+
+AIOM+ does not make Markdown or check whether your site offers it. It lets the request go through as usual. If your site does not offer Markdown, there is nothing you need to do.
+
+**Change the rules (optional).** Open the file where you load `AIOMcache.php` in [Step 2](#step-2-connect-aiom-to-your-website). Add your `$aiom` settings just above your existing `include_once` line. The example uses Method 1's include; keep the include for the method you chose.
+
+This example skips the early cache for the homepage and the news index, while keeping both default Markdown rules:
+
+~~~php
+$aiom['aiomNoCachePaths'] = ['/', '/news/'];
+include_once __DIR__ . '/site/modules/AllInOneMinify/AIOMcache.php';
+~~~
+
+Each setting replaces just that list. Leave a setting out to keep its default, or set it to `[]` to turn that check off. If any rule matches, AIOM+ skips the early cache. ProcessWire can still use its own saved HTML.
+
+| Setting | What it does | Default |
+| --- | --- | --- |
+| `aiomNoCachePaths` | Matches the exact page path, with a slash at both ends. Capital letters matter. `/news/` does not cover `/news/page2/`. | `[]` (none) |
+| `aiomNoCacheHeaders` | Looks for text anywhere in a request header, ignoring capital letters. Use PHP's name for the header, such as `HTTP_ACCEPT` for `Accept`. | `['HTTP_ACCEPT' => 'text/markdown']` |
+| `aiomNoCacheSuffixes` | Matches the end of the address as requested, before the web server changes it. Capital letters matter. Anything after `?` is ignored. | `['/index.md']` |
+
+### HTTP headers on cached pages
+
+Headers are extra information the server sends with a page. AIOM+ saves `Vary` and `Link` with the cached page (in `cache.json`) and sends them again when it serves that page. You don't need to add any headers just to turn caching on.
+
+If your page sends two `Link` headers, AIOM+ saves and sends both. If the page sends neither `Vary` nor `Link`, AIOM+ adds neither. It never saves cookies or other HTTP headers in `cache.json`.
+
+For example, a site that offers both HTML and Markdown at `/news/` might send these headers with the HTML page.
+
+~~~http
+Vary: Accept
+Link: </news/index.md>; rel="alternate"; type="text/markdown"
+~~~
+
+- `Vary: Accept` tells browsers and proxies to check which format the visitor requested before reusing a saved copy.
+- `Link` tells visitors where to find the Markdown version. AIOM+ reads this HTTP header directly. A `<link>` tag in the HTML is optional.
+
+<a name='template-changes-and-guest-access'></a>
+### Template changes
+
+When you edit a template file, visitors may still see the saved page until it expires or the cache is cleared. AIOM+ can watch files for you and clear the saved page when a watched file is newer. This also works if you use ProcessWire's template cache without turning on AIOM+ caching.
+
+1. In the AIOM+ settings, open **Caching** and find **Additional cache clear options**.
+2. Enter one file name per line, relative to `/site/templates/`. For example, enter `basic-page.php` or `_init.php`.
+3. Use `{template_files}` to watch the template's own file (including an alternate file if configured) and any files it is set to run before or after it. Use `{config_template_files}` to watch the site-wide files set to run before or after templates. Put each placeholder on its own line.
+
+### Who sees the cached page
+
+AIOM+ leaves AJAX requests (`X-Requested-With: XMLHttpRequest`), URL segments and alternative template files to ProcessWire. They can still use ProcessWire’s template cache. Numbered pages such as `/news/page2/` keep their own AIOM+ cache entries.
+
+AIOM+ serves cached pages only to guests, even if ProcessWire's template cache is set to include logged-in users. It also skips POST requests and GET requests with query parameters, such as `/search/?q=hello`.
+
+ProcessWire sets a `wire_challenge` or `wires_challenge` cookie on login. AIOM+ skips any request with one of those cookies. Logging out removes it; letting the session time out can leave it in place for up to 30 days. See [Check that it works](#check-that-it-works) for how to spot a cached page.
+
+### After upgrading
+
+Older cached pages still work. To pick up changes to scripts added by other modules or to the saved headers, open **AIOM+ → Caching → Cache control** and click **Empty cache** after upgrading. This clears all cached pages. Each page is saved again when a guest next visits it.
+
+### For developers
+
+#### Per-page cache deadline
 
 A page can change just because time passes. For example, a page that lists today's events should not keep showing yesterday's list after midnight. With AIOM+ template caching enabled, you can keep the template's usual cache time and give that page an earlier expiry when needed.
 
@@ -132,7 +233,15 @@ $page->setQuietly('_aiomCacheDeadline', $nextMidnight->getTimestamp());
 
 AIOM+ reads the deadline from the page in memory. `set()` would work too, but `setQuietly()` avoids tracking the deadline as a page change. No custom field or `$page->save()` is needed.
 
-AIOM+ uses whichever comes first: the normal template expiry or the deadline. With a one-hour cache, a page rendered at 23:50 expires at midnight; one rendered at 14:00 still expires at 15:00. At or after expiry, AIOM+ stops serving that entry on the next eligible request. An unset or non-integer deadline leaves the normal expiry unchanged. This setting does not affect cached CSS or JavaScript.
+AIOM+ uses whichever comes first: the normal template expiry or the deadline. With a one-hour cache, a page rendered at 23:50 expires at midnight; one rendered at 14:00 still expires at 15:00. When the deadline passes, AIOM+ tells ProcessWire to rebuild the page on the next eligible request, even if the normal cache time has not run out. An unset or non-integer deadline leaves the normal expiry unchanged. This setting does not affect cached CSS or JavaScript.
+
+#### Hooks, headers, and other formats
+
+- **Hooks can run on saved HTML.** When a request skips AIOM+, ProcessWire can still read the same HTML file and run page hooks again. Check that a script or attribute is not already there before adding it. Clearing the page cache in ProcessWire removes the shared file.
+- **Reading the cache does not extend its life.** A page saved at 10:00 for an hour still expires at 11:00 if read again at 10:45. To render without reading or updating the cache, use `$page->render(['allowCache' => false])`.
+- **Only cache HTML all guests can share.** AIOM+ captures the HTML at `Page::render` hook priority `199`. If a hook changes the HTML for individual visitors, turn off template caching for those pages or handle the difference in the browser.
+- **Set shared headers before AIOM+ saves them.** Set them in the template or in a `Page::render` hook that runs before priority `1100`.
+- **Set `Content-Type` when returning another format.** If you convert the rendered HTML to another format, set the correct header before AIOM+ saves the page. AIOM+ never replaces saved HTML with another format. If the first request returns Markdown and the template set an earlier deadline, AIOM+ discards that new copy so the next HTML request can rebuild it with the right deadline.
 
 <a name='minification'></a>
 ## Minification ##

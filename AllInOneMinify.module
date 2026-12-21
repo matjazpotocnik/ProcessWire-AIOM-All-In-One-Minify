@@ -68,13 +68,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		return [
 			'title' => __('AIOM+ Asset Minifier & Page Cacher'),
-			'version' => '4.1.4',
+			'version' => '4.1.5',
 			'author' => 'David Karich & Conclurer GbR, matjazpotocnik, kixe, Philzen, TomS, gingebaker, janKir, gr4y and others',
 			'summary' => __('Automatically parses, minifies, and combines CSS, LESS, and JS files. Minifies HTML output on the fly. Enhances template caching to speed up the site.'),
 			'href' => 'https://github.com/matjazpotocnik/ProcessWire-AIOM-All-In-One-Minify',
 			'singular' => true,
 			'autoload' => true,
-			'requires' => 'ProcessWire>=3.0.118, PHP>=8.1.0',
+			'requires' => 'ProcessWire>=3.0.253, PHP>=8.1.0',
 		];
 	}
 
@@ -113,6 +113,10 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @var string
 	 */
 	protected static $aiomCacheDir;
+
+	// Keep the rendered HTML before later hooks can change the response format.
+	private ?string $renderedPageHtml = null;
+	private bool $allowPageCache = false;
 
 	/**
 	 * Construct and set default configuration
@@ -163,39 +167,43 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		if (!class_exists('AllInOneMinify', false) && class_exists('ProcessWire\\AllInOneMinify', false)) {
 			class_alias('ProcessWire\\AllInOneMinify', 'AllInOneMinify');
 		}
+
+		// Update aiom.enabled as soon as the settings are saved. A cache hit skips ProcessWire.
+		$this->addHookAfter('Modules::saveConfig', function (HookEvent $event): void {
+			/** @var string|Module $module */
+			$module = $event->arguments(0);
+			if (!$event->return || wireClassName($module) !== self::MODULENAME) return;
+
+			self::$configData['cache_enable'] = wire()->modules->getConfig($this, 'cache_enable') == 1 ? '1' : '';
+			if (!self::syncCacheEnabledFile()) {
+				$this->error($this->_('Could not update aiom.enabled. Check the AIOM log.'));
+			}
+		});
 	}
 
-	/**
-	 * Create a new tab (WireTabs) or a plain fieldset, depending on $useTabs.
-	 *
-	 * @param bool $useTabs True for a tab (WireTab), false for a plain fieldset.
-	 * @param string $label Tab/fieldset label.
-	 * @param int|false $collapsed Collapsed state for fieldset.
-	 * @return InputfieldWrapper|InputfieldFieldset
-	 */
-	private function newTab($useTabs, $label, $collapsed = false) {
-		/** @var int $tabNumber */
-		static $tabNumber = 0;
-		$tabNumber++;
+	private static function syncCacheEnabledFile(): bool {
+		$file = self::$aiomCacheDir . 'aiom.enabled';
 
-		if ($useTabs) {
-			//$fieldset = wire()->modules->get('InputfieldWrapper');
-			//$fieldset = new InputfieldWrapper();
-			//https://processwire.com/talk/topic/24934-using-tabs-wiretabs-in-a-module-config/?tab=comments#comment-216968
-			/** @var InputfieldWrapper $fieldset */
-			$fieldset = wire(new InputfieldWrapper());
-			$fieldset->attr('title', $label);
-			$fieldset->attr('class', 'WireTab');
+		if (self::$configData['cache_enable'] == 1) {
+			if (is_file($file)) return true;
+			if (wireMkdir(self::$aiomCacheDir, true) && @file_put_contents($file, time()) !== false) return true;
+			self::log("ERROR: Could not create $file");
 		} else {
-			/** @var InputfieldFieldset $fieldset */
-			$fieldset = wire()->modules->get('InputfieldFieldset');
-			$fieldset->label = $label;
-			if ($collapsed !== false) $fieldset->collapsed = $collapsed;
+			if (!is_file($file)) return true;
+			if (@unlink($file) || !is_file($file)) return true;
+			self::log("ERROR: Could not remove $file");
 		}
 
-		$fieldset->attr('id', "AIOMtab-$tabNumber"); 
+		return false;
+	}
 
-		return $fieldset;
+	private function newTab(int $number, string $label): InputfieldWrapper {
+		/** @var InputfieldWrapper $tab */
+		$tab = wire(new InputfieldWrapper());
+		$tab->attr('id', "AIOMtab-$number");
+		$tab->attr('title', $label);
+		$tab->attr('class', 'WireTab');
+		return $tab;
 	}
 
 	/**
@@ -235,74 +243,39 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	public function getModuleConfigInputfields($data) {
 		if (empty($data)) $data = self::$configDataDefault;
 
-		$labelSettings = $this->_('Module Settings');
-		$labelCaching = $this->_('Caching');
-		$labelMinifying = $this->_('Minifying');
-		$labelUsage = $this->_('Usage');
-		$labelReadme = $this->_('Readme');
-
 		/** @var Modules $modules */
 		$modules = wire()->modules;
-		$config = wire()->config;
+		$modules->get('JqueryWireTabs');
 
-		$useTabs = $modules->isInstalled('JqueryWireTabs');
-
-		if ($useTabs) {
-			// since PW 3.0.170 children inside InputfieldWrapper don't get style="width: xx%"
-			// so if tabs are used, the workaround is to use ukGrid layout that use uk-width-* classes
-			$adminTheme = $config->wire('adminTheme');
-			if ($adminTheme instanceof WireData) {
-				$adminTheme->set('ukGrid', true);
-			}
-
-			$modules->get('JqueryWireTabs');
-
-			/** @var InputfieldWrapper $wrapper1 */
-			$wrapper1 = wire(new InputfieldWrapper());
-
-			/** @var InputfieldFieldset $wrapper */
-			$wrapper = $modules->get('InputfieldFieldset');
-			$wrapper->label = $labelSettings;
-			$wrapper->icon = 'gears';
-
-			//this is placeholder for wiretabs
-			/** @var InputfieldMarkup $wiretabsID */
-			$wiretabsID = $modules->get('InputfieldMarkup');
-			$wiretabsID->id = 'wrapAIOMtabs';
-			$wiretabsID->entityEncodeText = false;
-
-			//prepare wiretabs links in advance
-			/*
-			$links['AIOMtab-1'] = $labelCaching;
-			$links['AIOMtab-2'] = $labelMinifying;
-			$links['AIOMtab-3'] = $labelUsage;
-			$links['AIOMtab-4'] = $labelReadme;
-			$wiretabs = $modules->get('JqueryWireTabs');
-			$tabList = $wiretabs->renderTabList($links, ['id' => 'AIOMlinks']);
-			$wiretabsID->value = "<div id='AIOMtabs'>$tabList</div>";
-			*/
-
-			//or let jQuery.WireTabs() create wiretabs links
-			//$wiretabsID->value = "<div id='AIOMtabs'></div>";
-
-			//hijacking already used placeholder in ProcessModule.js
-			//so AllInOneMinify.js is not needed
-			$wiretabsID->value = "<div id='modules_form'></div>";
-
-			$wrapper->add($wiretabsID);
-
-			$wrapper1->add($wrapper);
-		} else {
-			$wrapper = wire(new InputfieldWrapper());
-			/** @var InputfieldWrapper $wrapper */
+		// Use UIkit's grid for the field widths inside tabs.
+		$adminTheme = wire('adminTheme');
+		if ($adminTheme instanceof WireData) {
+			$adminTheme->set('ukGrid', true);
 		}
 
-		$this->addCachingSection($wrapper, $data, $useTabs, $labelCaching);
-		$this->addMinifyingSection($wrapper, $data, $useTabs, $labelMinifying);
-		$this->addUsageSection($wrapper, $useTabs, $labelUsage);
-		$this->addReadmeSection($wrapper, $useTabs, $labelReadme);
+		/** @var InputfieldWrapper $form */
+		$form = wire(new InputfieldWrapper());
 
-		return $useTabs ? $wrapper1 : $wrapper;
+		/** @var InputfieldFieldset $wrapper */
+		$wrapper = $modules->get('InputfieldFieldset');
+		$wrapper->label = $this->_('Module Settings');
+		$wrapper->icon = 'gears';
+
+		// ProcessModule.js starts WireTabs on #modules_form.
+		/** @var InputfieldMarkup $wiretabsID */
+		$wiretabsID = $modules->get('InputfieldMarkup');
+		$wiretabsID->id = 'wrapAIOMtabs';
+		$wiretabsID->entityEncodeText = false;
+		$wiretabsID->value = "<div id='modules_form'></div>";
+		$wrapper->add($wiretabsID);
+		$form->add($wrapper);
+
+		$this->addCachingSection($wrapper, $data);
+		$this->addMinifyingSection($wrapper, $data);
+		$this->addUsageSection($wrapper);
+		$this->addReadmeSection($wrapper);
+
+		return $form;
 	}
 
 	/**
@@ -311,13 +284,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @param array<string,string> $data
 	 * @return void
 	 */
-	private function addCachingSection(InputfieldWrapper $wrapper, array $data, bool $useTabs, string $labelCaching): void {
+	private function addCachingSection(InputfieldWrapper $wrapper, array $data): void {
 		/** @var Modules $modules */
 		$modules = wire()->modules;
 		$templates = wire()->templates;
 		$config = wire()->config;
 
-		$fieldset = $this->newTab($useTabs, $labelCaching); //AIOMtab-1
+		$fieldset = $this->newTab(1, $this->_('Caching'));
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
@@ -331,8 +304,9 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$field->attr('checked', 'checked');
 		}
 		$field->notes = $this->_('This option enhances core template caching. Minifying/caching of JS and CSS files can be set up independently.');
-		$indexFile = (string) file_get_contents($config->paths->root . 'index.php');
-		if (strpos($indexFile, 'AIOMcache.php') === false) $field->notes .= "\n\n" . $this->_('Looks like caching is not enabled in index.php. Consult README.md for instructions.');
+		if (!class_exists('AIOMcache', false)) {
+			$field->notes .= "\n\n" . $this->_('AIOMcache.php was not loaded for this request. See the Caching section of README.md for setup instructions.');
+		}
 		$fieldset->add($field);
 
 		/** @var InputfieldTextarea $field */
@@ -354,11 +328,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$field->label = $this->_('Cache control');
 		$field->description = $this->_('Here you can delete all AIOM+ cache files.').'<br><br>';
 		$field->entityEncodeText = false;
-		//commented due to possible performance reasons
-		//$cacheInfoPage = self::getNumberOfPagesCacheFiles();
-		//$cacheInfoAiom = self::getNumberOfAiomCacheFiles();
-		//$field->value = sprintf($this->_('AIOM cache files: %s | Size: %s'), $cacheInfoAiom['numberOfFiles'], $cacheInfoAiom['bytesTotal']);
-		//$field->value .= '<br>'.sprintf($this->_('Template cache files: %s | Pages: %s | Size: %s'), $cacheInfoPage['numberOfFiles'], $cacheInfoPage['numberOfPages'],  $cacheInfoPage['bytesTotal']).'<br>';
 
 				/** @var InputfieldButton $field_button */
 				$field_button        = $modules->get('InputfieldButton');
@@ -463,11 +432,11 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @param array<string,string> $data
 	 * @return void
 	 */
-	private function addMinifyingSection(InputfieldWrapper $wrapper, array $data, bool $useTabs, string $labelMinifying): void {
+	private function addMinifyingSection(InputfieldWrapper $wrapper, array $data): void {
 		/** @var Modules $modules */
 		$modules = wire()->modules;
 
-		$fieldset = $this->newTab($useTabs, $labelMinifying); //AIOMtab-2
+		$fieldset = $this->newTab(2, $this->_('Minifying'));
 
 		/** @var InputfieldCheckbox $field */
 		$field = $modules->get('InputfieldCheckbox');
@@ -598,13 +567,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *
 	 * @return void
 	 */
-	private function addUsageSection(InputfieldWrapper $wrapper, bool $useTabs, string $labelUsage): void {
+	private function addUsageSection(InputfieldWrapper $wrapper): void {
 		/** @var Modules $modules */
 		$modules = wire()->modules;
 		$config = wire()->config;
 		$modulePath = $config->paths->siteModules . self::MODULENAME . '/';
 
-		$fieldset = $this->newTab($useTabs, $labelUsage, Inputfield::collapsedNoLocked); //AIOMtab-3
+		$fieldset = $this->newTab(3, $this->_('Usage'));
 
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
@@ -621,13 +590,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *
 	 * @return void
 	 */
-	private function addReadmeSection(InputfieldWrapper $wrapper, bool $useTabs, string $labelReadme): void {
+	private function addReadmeSection(InputfieldWrapper $wrapper): void {
 		/** @var Modules $modules */
 		$modules = wire()->modules;
 		$config = wire()->config;
 		$modulePath = $config->paths->siteModules . self::MODULENAME . '/';
 
-		$fieldset = $this->newTab($useTabs, $labelReadme, Inputfield::collapsedNoLocked); //AIOMtab-4
+		$fieldset = $this->newTab(4, $this->_('Readme'));
 
 		/** @var InputfieldMarkup $field */
 		$field = $modules->get('InputfieldMarkup');
@@ -653,11 +622,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			throw new WireException("The cache folder $dir could not be created.");
 		}
 
-		/** @var PageRender $pr */
-		$pr = wire()->modules->get('PageRender'); //this also install a module
-		if (!$pr) {
-			throw new WireException('PageRender module could not be installed.');
-		}
 	}
 
 	/**
@@ -696,8 +660,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		}
 
 		if ($input->get('name') === $this->className()) {
-			//js needed only if using WireTabs with custom wiretabid
-			//$config->scripts->add($config->urls->siteModules . self::MODULENAME . '/' . self::MODULENAME . '.js');//?v=' . time());
 			$config->styles->add($config->urls->siteModules . self::MODULENAME . '/' . self::MODULENAME . '.css');//?v=' . time());
 		}
 
@@ -714,22 +676,52 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 				//self::$configData['development_mode'] == 1 || //should development mode affect caching?
 				($template->name === 'admin' || $template->name === 'user')) return;
 
-		if (self::$configData['cache_enable'] == 1) {
-			if (!is_file(self::$aiomCacheDir . 'aiom.enabled')) @file_put_contents(self::$aiomCacheDir . 'aiom.enabled', time());
-		} else {
-			if (is_file(self::$aiomCacheDir . 'aiom.enabled')) @unlink(self::$aiomCacheDir . 'aiom.enabled');
-		}
-
 		// Check if the current template requires SSL.
 		$this->addHookBefore('Page::render', $this, 'checkSSL');
-
-		// Add a hook that is called after rendering the page and minify the
-		// generated html source code, inlined CSS/JS files and create a cache file.
-		$this->addHookAfter('Page::render', $this, 'HTML', ['priority' => 199]);
 
 		// Check if already cached files longer than the configured time exist.
 		// If so, remove those files.
 		self::clearAssetsCache();
+
+		// Add a hook that is called after rendering the page and minify the
+		// generated html source code, inlined CSS/JS files and create a cache file.
+		$page->addHookAfter('render', $this, 'HTML', ['priority' => 199]);
+
+		// ProcessWire caches AJAX and URL segments separately. AIOM only serves the regular page.
+		if ($config->ajax || $input->urlSegments) return;
+
+		if ($this->pageCacheExpired($page)) {
+			// Only rebuild this page. ProcessWire keeps the other pages of a paginated list.
+			$page->addHookBefore('renderPage', function (HookEvent $event) use ($page): void {
+				$options = (array) $event->arguments(0);
+				if (!$this->usesDefaultTemplate($page, $options)) return;
+				$options['forceBuildCache'] = true;
+				$event->arguments(0, $options);
+			});
+		}
+
+		// ProcessWire tells us when it saves HTML, but only renderPage gives us the template options.
+		$saved = false;
+		$this->addHookAfter('PageRender::saveCacheFileReady', function (HookEvent $event) use ($page, &$saved): void {
+			if ($event->arguments(0) === $page) $saved = true;
+		});
+
+		$page->addHookAfter('renderPage', function (HookEvent $event) use ($page, &$saved): void {
+			$options = (array) $event->arguments(0);
+			$this->allowPageCache = ($options['allowCache'] ?? true) && $this->usesDefaultTemplate($page, $options);
+
+			// A new copy of the regular page needs new headers and an expiry time.
+			if ($saved && $this->allowPageCache) {
+				$file = $this->getAiomCacheDir($page) . 'cache.json';
+				if (!@unlink($file) && is_file($file)) self::log("ERROR: Could not remove $file");
+			}
+			$saved = false;
+		}, ['priority' => 198]);
+
+		// Wait for other hooks to add HTTP headers or change the response format.
+		$page->addHookAfter('render', function () use ($page): void {
+			$this->createCache($page);
+		}, ['priority' => 1100]);
 	}
 
 
@@ -993,11 +985,11 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Write generated asset content to cache and log successful builds in normal mode.
+	 * Save the CSS or JavaScript file. When development mode is off, log the file names and sizes.
 	 *
 	 * @param string $cachePath Absolute cache file path.
 	 * @param string $content Generated JS/CSS content.
-	 * @param list<string> $sources Source paths with byte counts, empty in development mode.
+	 * @param list<string> $sources Each source file’s path and size in bytes. This list is empty in development mode.
 	 * @return void
 	 */
 	private static function writeCacheFile($cachePath, $content, array $sources) {
@@ -1027,42 +1019,34 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Expire/clear aiom cache folder.
-	 *
-	 * @return int $numRemoved Number of deleted files
+	 * Delete the AIOM cache directory and recreate it.
+	 * If caching is enabled, recreate aiom.enabled so AIOMcache.php
+	 * knows it can serve cached pages before ProcessWire starts.
 	 */
-	private static function clearAiomCache() {
-		$num = self::getNumberOfAiomCacheFiles(true); //true as parameter deletes the files
-		$numRemoved = (int) $num['numberOfFiles'];
-
-		$ret = wireRmdir(self::$aiomCacheDir, true);
-		if ($ret === false) {
-			self::log("ERROR: wireRmdir(" . self::$aiomCacheDir . ", true) failed");
-		}
-		wireMkdir(self::$aiomCacheDir);
-
-		if (self::$configData['cache_enable'] == 1) {
-			if (!is_file(self::$aiomCacheDir . 'aiom.enabled')) @file_put_contents(self::$aiomCacheDir . 'aiom.enabled', time());
-		} else {
-			if (is_file(self::$aiomCacheDir . 'aiom.enabled')) @unlink(self::$aiomCacheDir . 'aiom.enabled');
+	private static function clearAiomCache(): bool {
+		$dir = self::$aiomCacheDir;
+		if (is_dir($dir) && !wireRmdir($dir, true)) {
+			self::log("ERROR: Could not remove $dir");
+			return false;
 		}
 
-		self::log("Deleted $numRemoved file(s) from " . self::$aiomCacheDir);
-		return $numRemoved;
+		if (!wireMkdir($dir)) {
+			self::log("ERROR: Could not create $dir");
+			return false;
+		}
+
+		if (!self::syncCacheEnabledFile()) return false;
+
+		self::log("Cleared AIOM cache in $dir");
+		return true;
 	}
 
-	/**
-	 * Expire/clear pages cache folder.
-	 *
-	 * @return int $numRemoved Number of deleted files.
-	 */
-	private static function clearPagesCache() {
-		$numRemoved = 0;
-		if (is_dir(self::$pagesCacheDir)) {
-			$numRemoved = CacheFile::removeAll(self::$pagesCacheDir);
-		}
-		self::log("Deleted $numRemoved file(s) from " . self::$pagesCacheDir);
-		return $numRemoved;
+	/** Clear the pages cached by ProcessWire. */
+	private static function clearPagesCache(): void {
+		if (!is_dir(self::$pagesCacheDir)) return;
+
+		CacheFile::removeAll(self::$pagesCacheDir);
+		self::log("Cleared page cache in " . self::$pagesCacheDir);
 	}
 
 	/**
@@ -1073,15 +1057,15 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * cached CSS/JS file is deleted.
 	 *
 	 * @param boolean $force_all Force delete all the files in the cache folder.
-	 * @return int $numRemoved Number of deleted files.
+	 * @return int Number of CSS and JavaScript files deleted.
 	 */
-	private static function clearAssetsCache($force_all = false) {
+	private static function clearAssetsCache($force_all = false): int {
 		clearstatcache();
 
 		$dir = self::$assetsCacheDir;
 		if (!is_dir($dir)) return 0;
 
-		$numRemoved1 = $numRemoved2 = 0;
+		$numRemoved = 0;
 		$now = time();
 		$iterator = new \RecursiveIteratorIterator(
 			new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
@@ -1100,7 +1084,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 					if (!@unlink($file)) {
 						self::log("ERROR: unlink($file) failed");
 					} else {
-						$numRemoved1++;
+						$numRemoved++;
 						/** @phpstan-ignore-next-line */
 						if (self::DEBUG) self::log("Deleted $file");
 						//bd($file, "clearAssetsCache() deleted file $file");
@@ -1111,17 +1095,17 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			}
 		}
 
-		if ($numRemoved1 > 0) {
-			self::log("Deleted $numRemoved1 file(s) from $dir");
+		if ($numRemoved > 0) {
+			self::log("Deleted $numRemoved CSS/JS file(s) from $dir");
 		}
 
 		//if any css/js file from assets cache is deleted, then invalidate the whole pages cache
 		//since cached pages files could point to the just deleted css/js file
-		if ($numRemoved1 > 0 || $force_all === true) {
-			$numRemoved2 = self::clearPagesCache();
+		if ($numRemoved > 0 || $force_all === true) {
+			self::clearPagesCache();
 		}
 
-		return $numRemoved1 + $numRemoved2;
+		return $numRemoved;
 	}
 
 	/**
@@ -1224,7 +1208,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 			// check for conditional loading (loadOn) find all page ids based on the passed selector
 			if (is_array($asset_file) && isset($asset_file['loadOn'], $asset_file['files'])) {
-				$conditional_pages = wire()->pages->find($asset_file['loadOn'])->explode('id'); //findIDs() introduced in PW 3.0.133
+				$conditional_pages = wire()->pages->findIDs($asset_file['loadOn']);
 				if (in_array($current_page_id, $conditional_pages, true)) {
 					$files = is_array($asset_file['files']) ? $asset_file['files'] : [$asset_file['files']];
 					foreach ($files as $file) {
@@ -1394,87 +1378,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Returns the number of cache files and their size from /site/assets/cache/Page/
-	 *
-	 * @return array{
-	 *    numberOfPages: string,
-	 *    numberOfFiles: string,
-	 *    bytesTotal: string
-	 * }
-	 */
-	/*private static function getNumberOfPagesCacheFiles() {
-		$dir = self::$pagesCacheDir;
-		$numberOfFiles = $numberOfPages = $bytesTotal = 0;
-
-		if (is_dir($dir)) {
-			$cacheFiles = self::getDirContents($dir);
-
-			foreach ($cacheFiles as $cacheFile) {
-				$numberOfFiles++;
-				$bytesTotal += @filesize($cacheFile);
-			}
-
-			$numberOfPages = count(scandir($dir)) - 2;
-		};
-
-		return ['numberOfPages' => number_format($numberOfPages), 'numberOfFiles' => number_format($numberOfFiles), 'bytesTotal' => self::wireBytesStr($bytesTotal)];
-	}*/
-
-	/**
-	 * Returns the number of cache files and their size from /site/assets/cache/aiom/
-	 *
-	 * @param bool $delete Whether to delete the cache files while counting.
-	 * @return array{
-	 *    numberOfFiles: string,
-	 *    bytesTotal: string
-	 * }
-	 */
-	private static function getNumberOfAiomCacheFiles($delete = false) {
-		$dir = self::$aiomCacheDir;
-		$numberOfFiles = $bytesTotal = 0;
-
-		if (is_dir($dir)) {
-			$cacheFiles = self::getDirContents($dir);
-
-			foreach ($cacheFiles as $cacheFile) {
-				if (pathinfo($cacheFile, PATHINFO_BASENAME) !== 'aiom.enabled') {
-					$numberOfFiles++;
-					$bytesTotal += @filesize($cacheFile);
-					if ($delete) @unlink($cacheFile);
-				}
-			}
-		}
-
-		return ['numberOfFiles' => number_format($numberOfFiles), 'bytesTotal' => self::wireBytesStr($bytesTotal)];
-	}
-
-	/**
-	 * Create a list of files recursively.
-	 *
-	 * @param string $dir Directory path
-	 * @return \Generator<string> Yields absolute file paths
-	 */
-	private static function getDirContents($dir) {
-		$files = @scandir($dir);
-		if ($files === false) return; // directory disappeared or became unreadable
-		$files = array_diff($files, ['.', '..']);
-
-		foreach ($files as $value) {
-			$path = $dir . DIRECTORY_SEPARATOR . $value;
-			if (is_link($path)) continue; // skip symlinks to avoid loops
-			$path = realpath($path);
-			if ($path === false) continue; // entry might have disappeared
-			if (!is_dir($path)) {
-				yield $path;
-			} else {
-				yield from self::getDirContents($path);
-				//yield $path; //skip directories
-			}
-		}
-
-	}
-
-	/**
 	 * Empty /site/assets/aiom/ (cs/jss files cache) AND /site/assets/cache/Page/ (template cache)
 	 * if you click Empty cache button in Minifying tab.
 	 * Triggered by: &cache=clear
@@ -1490,7 +1393,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		// cache.json file and also containing folder (maintenance).
 
 		$numRemoved = self::clearAssetsCache(true);
-		wire()->message(sprintf($this->_("Deleted %s cache file(s)."), $numRemoved));
+		wire()->message(sprintf($this->_("Deleted %s cached CSS/JS file(s)."), $numRemoved));
 		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf($this->_("Deleted %s cache file(s)."), $numRemoved)));
 
 		// redirect to module configuration.
@@ -1506,12 +1409,15 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @return void
 	 */
 	private function clearAiomCacheFromBackend() {
-		$numRemoved = self::clearAiomCache();
+		$cleared = self::clearAiomCache();
 
 		// delete pages cache too
-		$numRemoved += self::clearPagesCache();
-		wire()->message(sprintf($this->_("Deleted %s cache file(s) in total."), $numRemoved));
-		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf($this->_("Deleted %s cache file(s) in total."), $numRemoved)));
+		self::clearPagesCache();
+		if ($cleared) {
+			wire()->message($this->_("Page cache cleared successfully."));
+		} else {
+			wire()->error($this->_("Could not clear the AIOM page cache. Check the AIOM log."));
+		}
 
 		// redirect to module configuration
 		$url = wire()->modules->getModuleEditUrl(self::MODULENAME);
@@ -1760,20 +1666,8 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$htmlChanged = true;
 		}
 
-		$cacheable = $this->isPageCachable($page);
-		if (self::$configData['cache_enable'] == 1 && $cacheable) {
-			$this->createCache($page);
-		}
-
-		//if template has caching enabled, pageRender method already saved the cache file
-		if ($htmlChanged && $cacheable) {
-			//wire()->session->PageRenderNoCachePage == $page->id
-			$cacheFile = $this->getCacheFileObject($page);
-			@$cacheFile->save($html);
-			/** @phpstan-ignore-next-line */
-			if (self::DEBUG) self::log((string) $cacheFile . " updated");
-			//bd('HTML() '. (string) $cacheFile . ' updated');
-		}
+		// Earlier hooks can add scripts or other markup even when minification is off.
+		$this->renderedPageHtml = ($htmlChanged || self::$configData['cache_enable'] == 1) ? $html : null;
 
 		$event->return = $html;
 		//Debug::saveTimer($timer, 'finish');
@@ -1842,7 +1736,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			return preg_replace_callback($attrPattern, function ($attrMatch) use ($cacheUrl, $methodName) {
 				$path = $attrMatch['path'];
 
-				// Match the public cache URL in HTML and leave remote files alone.
+				// Skip files that AIOM+ already created and files from other sites.
 				if (strpos($path, $cacheUrl) === 0 || self::isRemote($path)) {
 					return $attrMatch[0];
 				}
@@ -1860,7 +1754,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Minify html and preserve framework markers
+	 * Minify HTML and keep comments used by JavaScript frameworks.
 	 *
 	 * @author multiple AI agents
 	 * @param string $html HTML content to process.
@@ -1868,7 +1762,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 */
 	private static function minifyHTML($html) {
 		// Protect the content inside <script>, <style>, <textarea>, <pre>, <code>
-		// and inside framework markers eg. <!--vue-if-->
+		// and keep comments used by frameworks, such as <!--vue-if-->.
 		$patterns = [
 			'<(script|style|textarea|pre|code)\b[^>]*>.*?<\/\1>',
 			'<!--\s*(?:vue-|alpine-|svelte-|ko\s|__|@|#|slot-).*?-->',
@@ -1962,17 +1856,80 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
+	 * A page deadline can pass while ProcessWire still considers its HTML fresh.
+	 */
+	private function pageCacheExpired(Page $page): bool {
+		if (self::$configData['cache_enable'] != 1 || !$this->isPageCachable($page)) return false;
+
+		$file = $this->getAiomCacheDir($page) . 'cache.json';
+		if (!is_file($file)) return false;
+
+		$entry = json_decode((string) @file_get_contents($file), true);
+		return is_array($entry) && is_int($entry[2] ?? null) && $entry[2] <= time()
+			&& ($entry[0] ?? null) === (string) $this->getCacheFileObject($page);
+	}
+
+	/**
 	 * Render cache file in /site/assets/cache/aiom/
 	 *
 	 * @param Page $page
 	 * @return void
 	 */
 	protected function createCache($page) {
-		$cacheFile = $this->getCacheFile($page);
+		$html = $this->renderedPageHtml;
+		$this->renderedPageHtml = null;
+		$allowed = $this->allowPageCache;
+		$this->allowPageCache = false;
+		if (!$allowed || $html === null || $html === '') return;
+		if (http_response_code() !== 200 || !$this->isPageCachable($page)) return;
+
+		//if template has caching enabled, pageRender method already saved the cache file
+		// Update that same file with the HTML added by earlier page hooks.
+		$cacheFile = $this->getCacheFileObject($page);
+		$filename = (string) $cacheFile;
+		clearstatcache(true, $filename);
+		$cachedAt = @filemtime($filename);
+		if ($cachedAt === false) return;
+
 		$file = $this->getAiomCacheDir($page) . 'cache.json'; // /site/assets/cache/aiom/one/page10/cache.json
+		// A template cache hit must keep the original expiry and any earlier page deadline.
+		if (@filemtime($file) >= $cachedAt) return;
+
+		$headers = [];
+		foreach (headers_list() as $header) {
+			if (stripos($header, 'Content-Type:') === 0 && !preg_match('~^Content-Type:\s*text/html\s*(?:;|$)~i', $header)) {
+				// A non-HTML response won't save the template's deadline in cache.json.
+				// If this copy would outlive it, let the next visitor rebuild the page.
+				$deadline = $page->get('_aiomCacheDeadline');
+				if (self::$configData['cache_enable'] == 1 && is_int($deadline)
+					&& $deadline < $cachedAt + (int) ($page->template()->cache_time ?? 0)) {
+					wire()->files->unlink($filename);
+				}
+				return;
+			}
+			if (preg_match('/^(?:Vary|Link):[^\r\n\x00]+$/iDu', $header)) {
+				$headers[] = $header;
+			}
+		}
+
+		if (!@$cacheFile->save($html)) {
+			self::log("ERROR: Could not save rendered HTML for page $page->id");
+			return;
+		}
+		// A previous request may have filled the template cache before AIOM saw the HTML.
+		// ProcessWire uses the file's modification time to decide when the page expires.
+		if (@filemtime($filename) !== $cachedAt && !@touch($filename, $cachedAt)) {
+			self::log("ERROR: Could not restore the cache time for page $page->id");
+			return;
+		}
+		//bd('HTML() '. (string) $cacheFile . ' updated');
+		if (self::$configData['cache_enable'] != 1) return;
+
+		$metadata = $this->getCacheFile($page, $cacheFile, $cachedAt);
+		$metadata[5] = $headers;
 
 		// convert array to JSON and write to cache file
-		$json = json_encode($cacheFile);
+		$json = json_encode($metadata);
 		//@unlink($file);
 		if ($json === false || @file_put_contents($file, $json, LOCK_EX) === false) {
 			self::log("ERROR: create file $file failed");
@@ -2006,12 +1963,38 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$result = wireMkdir($cacheDir, true);
 			if ($result) {
 				//self::log("$cacheDir created");
+				// Restore aiom.enabled if the whole cache directory was deleted.
+				self::syncCacheEnabledFile();
 			} else {
 				self::log("ERROR: $cacheDir create failed");
 			}
 		}
 
 		return $cacheDir;
+	}
+
+	/** @param array<mixed> $options Render options and any extra data passed to the template. */
+	private function usesDefaultTemplate(Page $page, array $options): bool {
+		if (!empty($options['filename'])) return false;
+
+		foreach ($this->defaultTemplateFiles($page) as $key => $default) {
+			if (array_key_exists($key, $options) && ($options[$key] ?: '') !== ($default ?: '')) return false;
+		}
+		return true;
+	}
+
+	/**
+	 * PageRender uses these two filenames to choose the cache file for the regular page.
+	 * @return array<string, mixed>
+	 */
+	private function defaultTemplateFiles(Page $page): array {
+		/** @var Template $template */
+		$template = $page->template;
+		$config = wire()->config;
+		return [
+			'prependFile' => $template->noPrependTemplateFile ? null : $config->prependTemplateFile,
+			'appendFile' => $template->noAppendTemplateFile ? null : $config->appendTemplateFile,
+		];
 	}
 
 	/**
@@ -2021,25 +2004,18 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @return CacheFile
 	 */
 	protected function getCacheFileObject($page) {
-		/** @var Template $template */
-		$template = $page->template;
-		$config = wire()->config;
-		$options = [
-			'prependFile' => $template->noPrependTemplateFile ? null : $config->prependTemplateFile,
-			'prependFiles' => $template->prependFile ? [$template->prependFile] : [],
-			'appendFile' => $template->noAppendTemplateFile ? null : $config->appendTemplateFile,
-			'appendFiles' => $template->appendFile ? [$template->appendFile] : [],
-		];
 		/** @var PageRender $pageRender */
 		$pageRender = wire()->modules->get('PageRender');
 
-		return $pageRender->getCacheFile($page, $options);
+		return $pageRender->getCacheFile($page, $this->defaultTemplateFiles($page));
 	}
 
 	/**
 	 * Return cache filename array.
 	 *
 	 * @param Page $page
+	 * @param CacheFile $cacheFile
+	 * @param int $cachedAt When ProcessWire saved the page.
 	 * @return array{
 	 *     0: string,
 	 *     1: int,
@@ -2048,17 +2024,16 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 *     4: array<int,string>
 	 * }
 	 */
-	protected function getCacheFile($page) {
+	protected function getCacheFile($page, CacheFile $cacheFile, int $cachedAt) {
 		$template = $page->template();
 		if (!$template) throw new WireException("Page $page->id has no template");
 
-		$cacheFileObj = $this->getCacheFileObject($page);
-		$cacheFileStr = (string) $cacheFileObj;
+		$cacheFileStr = (string) $cacheFile;
 		$cacheTime = (int) $template->cache_time;
 
 		// the _aiomCacheDeadline can be populated by templates files or any other source
 		$deadline = $page->get('_aiomCacheDeadline');
-		$cacheExpireTime = time() + $cacheTime;
+		$cacheExpireTime = $cachedAt + $cacheTime;
 		if (is_int($deadline)) $cacheExpireTime = min($cacheExpireTime, $deadline);
 
 		$cacheExpireDate = date("Y-m-d H:i:s", $cacheExpireTime); //not used
@@ -2081,13 +2056,13 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	*/
 	protected function isPageCachable($page) {
 		if (wire()->user->isLoggedin()) return false;
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' || wire()->config->ajax) return false;
 		if (isset($_COOKIE['wire_challenge']) || isset($_COOKIE['wires_challenge'])) return false;
 		if (count($_GET) || count($_POST)) return false;
-		/** @var Template $template */
-		$template = $page->template;
-		if ($template->cache_time < 1) return false;
 
-		return true;
+		// Respect the template cache settings and PageRenderNoCachePage.
+		$pageRender = wire()->modules->get('PageRender');
+		return $pageRender instanceof PageRender && $pageRender->isCacheAllowed($page);
 	}
 
 	/**
