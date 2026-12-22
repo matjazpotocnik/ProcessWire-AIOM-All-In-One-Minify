@@ -61,7 +61,7 @@ I never tested it.
 <a name='instalation'></a>
 ## Installation ##
 
-AIOM+ 4.1.5 requires ProcessWire 3.0.253 or later and PHP 8.1 or later.
+AIOM+ 4.1.6 requires ProcessWire 3.0.253 or later and PHP 8.1 or later.
 
 1. Copy the files for this module to /site/modules/AllInOneMinify/
 2. In admin: Modules > Refresh.
@@ -360,9 +360,9 @@ are excluded from minification.
 <a name='minify-html'></a>
 ## Minify HTML automatically ##
 
-The generated HTML source code is automatically minified when rendering — just enable the option under 
-the Minifying tab. No change to the template file is needed. Conditional Comments, textareas, code tags, 
-etc., are excluded from the minification. 
+Enable **HTML minify** on the **Minifying** tab. AIOM+ removes ordinary HTML comments and reduces indentation between tags to a single space. It keeps quoted attribute values, recognized framework comments and the contents of blocks such as `<pre>`, `<textarea>`, `<script>` and `<noscript>` intact.
+
+AIOM+ skips whitespace reduction when it detects a rule such as `white-space: pre-wrap` in the HTML. It cannot see rules in external stylesheets. If those rules make spaces or line breaks between elements visible, check the page with HTML minification enabled.
 
 <a name='minify-css'></a>
 ## Minify CSS automatically ##

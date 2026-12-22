@@ -1,5 +1,9 @@
 ## Changelog
 
+### 4.1.6
+
+* **Fix:** Preserve attribute values and whitespace-sensitive content when minifying HTML.
+
 ### 4.1.5
 
 * **Feature:** [Skip the early page cache](README.md#exclude-specific-requests) by URL path, request header or URL suffix. Markdown requests are excluded by default.

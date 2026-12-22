@@ -68,7 +68,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		return [
 			'title' => __('AIOM+ Asset Minifier & Page Cacher'),
-			'version' => '4.1.5',
+			'version' => '4.1.6',
 			'author' => 'David Karich & Conclurer GbR, matjazpotocnik, kixe, Philzen, TomS, gingebaker, janKir, gr4y and others',
 			'summary' => __('Automatically parses, minifies, and combines CSS, LESS, and JS files. Minifies HTML output on the fly. Enhances template caching to speed up the site.'),
 			'href' => 'https://github.com/matjazpotocnik/ProcessWire-AIOM-All-In-One-Minify',
@@ -1760,26 +1760,35 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @param string $html HTML content to process.
 	 * @return string Minified HTML.
 	 */
-	private static function minifyHTML($html) {
-		// Protect the content inside <script>, <style>, <textarea>, <pre>, <code>
-		// and keep comments used by frameworks, such as <!--vue-if-->.
+	private static function minifyHTML(string $html): string {
+		// Protect whole blocks and allow spaces before the closing tag's ">".
+		$blocks = 'script|style|textarea|title|pre|code|noscript|iframe|svg|math|template';
+		$tagEnd = '(?:[^>"\']++|"[^"]*"|\'[^\']*\')*+>';
 		$patterns = [
-			'<(script|style|textarea|pre|code)\b[^>]*>.*?<\/\1>',
-			'<!--\s*(?:vue-|alpine-|svelte-|ko\s|__|@|#|slot-).*?-->',
-			'\s(?:value|placeholder|title|alt|data-[\w-]+)\s*=\s*(?:"[^"]*"|\'[^\']*\')',
+			'<(' . $blocks . ')(?=[\s>])' . $tagEnd . '.*?<\/\1\s*>',
+			'<!--\s*(?:vue-|alpine-|svelte-|ko\s|\/ko\b|__|@|#|slot-).*?-->',
+			// Removing a comment from &am<!-- ... -->p; would turn the text into an entity.
+			'&[#a-z0-9]*+<!--.*?-->',
+			// Skip ordinary comments and tags without a "<" in an attribute.
+			// Only tags with embedded markup need a placeholder.
+			'<!--.*?-->(*SKIP)(*F)',
+			'<[a-z](?:[^<>"\']++|"[^"<]*"|\'[^\'<]*\')*+>(*SKIP)(*F)',
+			'<[a-z]' . $tagEnd,
 		];
 
 		$shields = [];
-		$htmlProc = self::shield($html, $patterns, $shields);
+		$masked = self::shield($html, $patterns, $shields);
+		// A closing tag left over can mean a block ended too early.
+		if (preg_last_error() !== PREG_NO_ERROR || preg_match('~</(?:' . $blocks . ')\s*>~i', $masked)) return $html;
 
-		// Minify the html.
-		$minifyMap = [
-			'/<!--.*?-->/s' => '',    // Strip comments
-			'/[ \t]*(?:\r\n?|\n)[ \t\r\n]*|[ \t]{2,}/' => ' ', // Collapse whitespace runs to a single space
-		];
-		$htmlProc = (string) preg_replace(array_keys($minifyMap), array_values($minifyMap), $htmlProc);
+		$output = preg_replace('/<!--.*?-->/s', '', $masked);
+		if ($output === null) return $html;
 
-		return trim(self::unshield($htmlProc, $shields));
+		// Collapse indentation between tags unless the page explicitly preserves whitespace.
+		if (!preg_match('/white-space(?:-collapse)?\s*:\s*(?:pre|break-spaces|preserve)/i', $html)) {
+			$output = preg_replace('/(?<=>)[ \t\r\n]++(?=<)/', ' ', $output) ?? $output;
+		}
+		return self::unshield(trim($output), $shields);
 	}
 
 	/**
