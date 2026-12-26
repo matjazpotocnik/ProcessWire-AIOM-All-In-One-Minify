@@ -1,5 +1,10 @@
 ## Changelog
 
+### 4.1.7
+
+* **Security:** Cache clearing runs only after an authorized, CSRF-validated save.
+* **Fix:** Forced asset clearing no longer depends on reading file modification times.
+
 ### 4.1.6
 
 * **Fix:** Preserve attribute values and whitespace-sensitive content when minifying HTML.

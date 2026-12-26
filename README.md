@@ -216,7 +216,7 @@ ProcessWire sets a `wire_challenge` or `wires_challenge` cookie on login. AIOM+ 
 
 ### After upgrading
 
-Older cached pages still work. To pick up changes to scripts added by other modules or to the saved headers, open **AIOM+ → Caching → Cache control** and click **Empty cache** after upgrading. This clears all cached pages. Each page is saved again when a guest next visits it.
+Older cached pages still work. To pick up changes to scripts added by other modules or to the saved headers, open **AIOM+ → Caching**, check **Clear page cache**, and save the settings. To clear minified CSS/JS instead, check **Clear minified files** in the **Minifying** tab. Both actions also clear ProcessWire's template cache. The checkboxes apply only to that save; each page is cached again on a later eligible guest visit.
 
 ### For developers
 

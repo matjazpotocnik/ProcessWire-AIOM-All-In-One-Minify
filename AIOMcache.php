@@ -68,6 +68,8 @@ class AIOMcache
         }
 
         self::$rootPath = self::getRootPath();
+        if (self::$rootPath === '') return false;
+
         self::$aiomCachePath = self::$rootPath . '/site/assets/cache/aiom/';
         self::$logFile = self::$rootPath . '/site/assets/logs/aiom.txt';
 
@@ -157,7 +159,7 @@ class AIOMcache
         $out = @file_get_contents($pageCacheFile);
 
         if ($out === false || $out === '') {
-            //some error occured or page cache file is empty
+            // The cache file could not be read or is empty.
             self::log(sprintf('cache ERROR: /%s %s empty or nonexistent', $it, $pageCacheFile));
             self::removeCacheFile($aiomCacheFile);
             return false;

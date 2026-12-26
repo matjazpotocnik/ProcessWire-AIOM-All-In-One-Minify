@@ -274,8 +274,30 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$this->addMinifyingSection($wrapper, $data);
 		$this->addUsageSection($wrapper);
 		$this->addReadmeSection($wrapper);
+		$this->registerCacheClearOnSave($wrapper);
 
 		return $form;
+	}
+
+	private function registerCacheClearOnSave(InputfieldWrapper $wrapper): void {
+		$wire = $this->wire();
+		$input = $wire->input;
+		if (!$input->requestMethod('POST') || !$input->post('submit_save_module') || $input->urlSegment1 !== 'edit') return;
+		if (($input->post('name') ?? $input->get('name')) !== self::MODULENAME) return;
+		if (!$wire->process instanceof ProcessModule || !$wire->user->hasPermission('module-admin')) return;
+		$assets = $input->post('_aiom_clear_assets') === '1';
+		$pages = $input->post('_aiom_clear_page_cache') === '1';
+		if (!$assets && !$pages) return;
+
+		$wrapper->addHookAfter('processInput', function (HookEvent $processed) use ($wire, $assets, $pages): void {
+			$processed->removeHook(null);
+			$wire->session->CSRF->validate();
+			$wire->modules->addHookAfter('saveConfig', function (HookEvent $saved) use ($assets, $pages): void {
+				if ($saved->arguments(0) !== self::MODULENAME || !is_array($saved->arguments(1))) return;
+				$saved->removeHook(null);
+				if ($saved->return) $this->clearRequestedCaches($assets, $pages);
+			}, ['priority' => 110]);
+		});
 	}
 
 	/**
@@ -303,7 +325,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		if ((int) $field->value === 1) {
 			$field->attr('checked', 'checked');
 		}
-		$field->notes = $this->_('This option enhances core template caching. Minifying/caching of JS and CSS files can be set up independently.');
+		$field->notes = $this->_('Enhances core template caching. JS/CSS minification is configured separately.');
 		if (!class_exists('AIOMcache', false)) {
 			$field->notes .= "\n\n" . $this->_('AIOMcache.php was not loaded for this request. See the Caching section of README.md for setup instructions.');
 		}
@@ -315,27 +337,21 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$field->label = 'Additional cache clear options';
 		$field->rows = 3;
 		$field->columnWidth = 34;
-		$field->description = $this->_('This option lets you specify files that are checked against template cache files. ') .
-													$this->_('When these files are newer than files in the cache, cache files are cleared.');
-		$field->notes = $this->_('Enter each file on its own line. Files are relative to /site/templates/ folder. Alternate/prepend/append template files specify as {template_files} and {config_template_files}.');
+		$field->description = $this->_('Cache files are cleared when any of these files is newer than the cache.');
+		$field->notes = $this->_('Enter one file per line, relative to /site/templates/. For alternate, prepend and append template files, use {template_files} and {config_template_files}.');
 		$field->value = $data['template_files'];
 		//$field->collapsed = Inputfield::collapsedBlank;
 		$fieldset->add($field);
 
-		/** @var InputfieldMarkup $field */
-		$field = $modules->get('InputfieldMarkup');
+		/** @var InputfieldCheckbox $field */
+		$field = $modules->get('InputfieldCheckbox');
+		$field->name = '_aiom_clear_page_cache';
+		$field->value = '1';
 		$field->columnWidth = 33;
-		$field->label = $this->_('Cache control');
-		$field->description = $this->_('Here you can delete all AIOM+ cache files.').'<br><br>';
-		$field->entityEncodeText = false;
-
-				/** @var InputfieldButton $field_button */
-				$field_button        = $modules->get('InputfieldButton');
-				$field_button->name  = 'empty_page_cache';
-				$field_button->value = $this->_('Empty cache');
-				$field_button->href  = 'edit?name=' . self::MODULENAME . '&pagecache=clear';
-
-		$field->add($field_button);
+		$field->label = $this->_('AIOM+ page cache');
+		$field->description = $this->_('Check this box and save to clear cached pages.');
+		$field->label2 = $this->_('Clear page cache');
+		$field->notes = $this->_('Also clears the ProcessWire template cache. One-time action.');
 		$fieldset->add($field);
 
 		/** @var MarkupAdminDataTable $table */
@@ -394,7 +410,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			$field->description = $this->_('There are no templates with enabled caching.');
 		} else {
 			$field->value = $table->render();
-			$field->description = $this->_('This is a list of templates with enabled caching. Click on the template name to change the cache settings.');
+			$field->description = $this->_('Templates with caching enabled. Click a name to change its cache settings.');
 		}
 		$field->notes = $this->_('Set the caching options for other templates in [Templates Setup](' . $config->urls->admin . 'setup/template/).');
 		$fieldset->add($field);
@@ -524,21 +540,16 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$fieldset->add($field);
 
 		$cacheInfo = self::getNumberOfAssetsCacheFiles();
-		/** @var InputfieldMarkup $field */
-		$field = $modules->get('InputfieldMarkup');
+		/** @var InputfieldCheckbox $field */
+		$field = $modules->get('InputfieldCheckbox');
+		$field->name = '_aiom_clear_assets';
+		$field->value = '1';
 		$field->columnWidth = 33;
-		$field->label = $this->_('Cache control');
-		$field->description = $this->_('Here you can delete minified JS and CSS files. Note: this will also empty the template cache!').'<br><br>';
-		$field->entityEncodeText = false;
-		$field->value = sprintf($this->_('Minified files: %s | Size: %s'), $cacheInfo['numberOfFiles'], $cacheInfo['bytesTotal']);
-
-				/** @var InputfieldButton $field_button */
-				$field_button        = $modules->get('InputfieldButton');
-				$field_button->name  = 'empty_cache';
-				$field_button->value = $this->_('Empty cache');
-				$field_button->href  = 'edit?name=' . self::MODULENAME . '&cache=clear';
-
-		$field->add($field_button);
+		$field->label = $this->_('Minified CSS and JavaScript');
+		$field->description = $this->_('Check this box and save to clear minified CSS and JavaScript files.');
+		$field->label2 = $this->_('Clear minified files');
+		$field->notes = $this->_('Also clears the ProcessWire template cache. One-time action.');
+		$field->notes .= "\n\n" . sprintf($this->_('Minified files: %s | Size: %s'), $cacheInfo['numberOfFiles'], $cacheInfo['bytesTotal']);
 		$fieldset->add($field);
 
 		/** @var InputfieldText $field */
@@ -654,11 +665,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		/** @var Template $template */
 		$template = $page->template;
 
-		if ($template->name === 'admin') {
-			if ($input->get('cache') === 'clear') $this->clearAssetsCacheFromBackend();
-			if ($input->get('pagecache') === 'clear') $this->clearAiomCacheFromBackend();
-		}
-
 		if ($input->get('name') === $this->className()) {
 			$config->styles->add($config->urls->siteModules . self::MODULENAME . '/' . self::MODULENAME . '.css');//?v=' . time());
 		}
@@ -679,7 +685,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		// Check if the current template requires SSL.
 		$this->addHookBefore('Page::render', $this, 'checkSSL');
 
-		// Check if already cached files longer than the configured time exist.
+		// Remove cached assets older than the configured lifetime.
 		// If so, remove those files.
 		self::clearAssetsCache();
 
@@ -1050,11 +1056,9 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Expire/clear assets cache folder.
-	 * Check the already cached CSS/JS files according to its lifetime.
-	 * If the files already exist longer than the maximum time to live,
-	 * they are deleted. The pages cache is also deleted if it least one
-	 * cached CSS/JS file is deleted.
+	 * Remove expired assets or clear the entire asset cache.
+	 * During normal expiry, invalidate the ProcessWire template cache if an asset
+	 * was removed. The caller handles template cache invalidation for forced clears.
 	 *
 	 * @param boolean $force_all Force delete all the files in the cache folder.
 	 * @return int Number of CSS and JavaScript files deleted.
@@ -1072,14 +1076,12 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			\RecursiveIteratorIterator::CHILD_FIRST
 		);
 
-		// Remove all files that are older than the maximum lifetime.
 		foreach ($iterator as $cacheFile) {
 			/** @var \SplFileInfo $cacheFile */
 			if (!$cacheFile->isFile()) continue;
 			$file = $cacheFile->getPathname();
-			$mtime = filemtime($file);
 			//bd($file, "clearAssetsCache() checking if file is expired");
-			if ($mtime !== false && ((int) $mtime + (int) self::$configData['max_cache_lifetime'] < $now || $force_all)) {
+			if ($force_all || (($mtime = filemtime($file)) !== false && $mtime + (int) self::$configData['max_cache_lifetime'] < $now)) {
 				if (wireChmod($file) !== false) {
 					if (!@unlink($file)) {
 						self::log("ERROR: unlink($file) failed");
@@ -1101,7 +1103,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		//if any css/js file from assets cache is deleted, then invalidate the whole pages cache
 		//since cached pages files could point to the just deleted css/js file
-		if ($numRemoved > 0 || $force_all === true) {
+		if ($numRemoved > 0 && !$force_all) {
 			self::clearPagesCache();
 		}
 
@@ -1109,10 +1111,10 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Convert mixed values to string in a predictable way.
+	 * Keep strings unchanged and cast numbers, booleans, and Stringable objects to strings.
 	 *
-	 * @param mixed $value
-	 * @return string
+	 * @param mixed $value Value to read as a string.
+	 * @return string The string value, or an empty string for unsupported types.
 	 */
 	private static function toString($value) {
 		if (is_string($value)) return $value;
@@ -1377,51 +1379,16 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		return ['numberOfFiles' => number_format($numberOfFiles), 'bytesTotal' => self::wireBytesStr($bytesTotal)];
 	}
 
-	/**
-	 * Empty /site/assets/aiom/ (cs/jss files cache) AND /site/assets/cache/Page/ (template cache)
-	 * if you click Empty cache button in Minifying tab.
-	 * Triggered by: &cache=clear
-	 *
-	 * @return void
-	 */
-	private function clearAssetsCacheFromBackend() {
-		// When assets cache dir /site/assets/aiom/, where minified CSS/JS files reside, is cleared,
-		// you also have to clear the pages cache dir /site/assets/cache/Page/ where cached
-		// pages (created by PageRender module) are stored, since referenced assets files no longer exist.
-		// You could also clear /site/assets/cache/aiom/ where cache.json files points to cached pages,
-		// but AIOMcache.php checks for that and if it can't find the cached page, it removes
-		// cache.json file and also containing folder (maintenance).
-
-		$numRemoved = self::clearAssetsCache(true);
-		wire()->message(sprintf($this->_("Deleted %s cached CSS/JS file(s)."), $numRemoved));
-		//wire()->notices->add(new NoticeMessage("AIOM+: " . sprintf($this->_("Deleted %s cache file(s)."), $numRemoved)));
-
-		// redirect to module configuration.
-		$url = wire()->modules->getModuleEditUrl(self::MODULENAME);
-		wire()->session->redirect($url);
-	}
-
-	/**
-	 * Empty /site/assets/cache/aiom/ (site structure with cache.json files)
-	 * when you click "Empty cache" button in Caching tab.
-	 * Triggered by: &pagecache=clear
-	 *
-	 * @return void
-	 */
-	private function clearAiomCacheFromBackend() {
-		$cleared = self::clearAiomCache();
-
-		// delete pages cache too
-		self::clearPagesCache();
-		if ($cleared) {
-			wire()->message($this->_("Page cache cleared successfully."));
-		} else {
-			wire()->error($this->_("Could not clear the AIOM page cache. Check the AIOM log."));
+	private function clearRequestedCaches(bool $assets, bool $pages): void {
+		if ($assets) {
+			$numRemoved = self::clearAssetsCache(true);
+			$this->message(sprintf($this->_('Deleted %s cached CSS/JS file(s).'), $numRemoved));
 		}
-
-		// redirect to module configuration
-		$url = wire()->modules->getModuleEditUrl(self::MODULENAME);
-		wire()->session->redirect($url);
+		if ($pages) {
+			if (self::clearAiomCache()) $this->message($this->_('Page cache cleared successfully.'));
+			else $this->error($this->_('Could not clear the AIOM page cache. Check the AIOM log.'));
+		}
+		self::clearPagesCache();
 	}
 
 	/**
@@ -1612,7 +1579,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	}
 
 	/**
-	 * Minify HTML but protect textareas, code fields and conditional comments.
+	 * Minify HTML while preserving whitespace-sensitive blocks and selected framework comments.
 	 * Optional minify stylesheets and javascript inside the HTML.
 	 *
 	 * @param  HookEvent $event
@@ -2040,7 +2007,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$cacheFileStr = (string) $cacheFile;
 		$cacheTime = (int) $template->cache_time;
 
-		// the _aiomCacheDeadline can be populated by templates files or any other source
+		// Template files or other code can set _aiomCacheDeadline.
 		$deadline = $page->get('_aiomCacheDeadline');
 		$cacheExpireTime = $cachedAt + $cacheTime;
 		if (is_int($deadline)) $cacheExpireTime = min($cacheExpireTime, $deadline);
