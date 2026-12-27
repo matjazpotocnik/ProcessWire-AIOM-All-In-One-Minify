@@ -1,5 +1,9 @@
 ## Changelog
 
+### 4.1.8
+
+* **Fix:** Missing settings get defaults, saved settings are no longer overwritten, the form and module use the same checks.
+
 ### 4.1.7
 
 * **Security:** Cache clearing runs only after an authorized, CSRF-validated save.

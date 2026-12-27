@@ -68,7 +68,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		return [
 			'title' => __('AIOM+ Asset Minifier & Page Cacher'),
-			'version' => '4.1.6',
+			'version' => '4.1.8',
 			'author' => 'David Karich & Conclurer GbR, matjazpotocnik, kixe, Philzen, TomS, gingebaker, janKir, gr4y and others',
 			'summary' => __('Automatically parses, minifies, and combines CSS, LESS, and JS files. Minifies HTML output on the fly. Enhances template caching to speed up the site.'),
 			'href' => 'https://github.com/matjazpotocnik/ProcessWire-AIOM-All-In-One-Minify',
@@ -213,23 +213,15 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @return array<string,string>
 	 */
 	private function sanitizeData($data) {
-		if (empty($data)) return self::$configDataDefault;
-
+		$data = array_merge(self::$configDataDefault, $data);
 		$sanitizer = wire()->sanitizer;
-		$originalData = $data;
 
-		$data['max_cache_lifetime'] = (string) $this->sanitizeNumericCacheTime($data['max_cache_lifetime']);
+		$data['max_cache_lifetime'] = $this->sanitizeNumericCacheTime($data['max_cache_lifetime']);
 		$data['stylesheet_prefix'] = $sanitizer->name($data['stylesheet_prefix']);
 		$data['javascript_prefix'] = $sanitizer->name($data['javascript_prefix']);
 		$data['domain_sharding'] = $this->validateURL($data['domain_sharding']);
 		$data['domain_sharding_ssl'] = $this->validateURL($data['domain_sharding_ssl']);
 		$data['template_files'] = trim($data['template_files']);
-
-		$data = array_merge(self::$configDataDefault, $data);
-
-		if (json_encode($data) != json_encode($originalData)) {
-			wire()->modules->saveConfig($this, $data);
-		}
 
 		return $data;
 	}
@@ -241,7 +233,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 	 * @return InputfieldWrapper
 	 */
 	public function getModuleConfigInputfields($data) {
-		if (empty($data)) $data = self::$configDataDefault;
+		$data = $this->sanitizeData($data);
 
 		/** @var Modules $modules */
 		$modules = wire()->modules;
@@ -768,18 +760,18 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		if ($isDev) {
 			$fileList = self::fileArray($javascripts, '.js');
-			$cacheFile = self::getCacheName($fileList, (string) self::$configData['javascript_prefix'], '.js');
+			$cacheFile = self::getCacheName($fileList, self::$configData['javascript_prefix'], '.js');
 			$cachePath = self::$assetsCacheDir . $cacheFile;
 		} else {
 			// Derive the current-bucket cache name without checking remote availability.
 			$fileList = self::fileArray($javascripts, '.js', false);
-			$cacheFile = self::getCacheName($fileList, (string) self::$configData['javascript_prefix'], '.js');
+			$cacheFile = self::getCacheName($fileList, self::$configData['javascript_prefix'], '.js');
 			$cachePath = self::$assetsCacheDir . $cacheFile;
 
 			if (!file_exists($cachePath)) {
 				// Rebuild the complete list because unavailable remotes change the cache name.
 				$fileList = self::fileArray($javascripts, '.js');
-				$cacheFile = self::getCacheName($fileList, (string) self::$configData['javascript_prefix'], '.js');
+				$cacheFile = self::getCacheName($fileList, self::$configData['javascript_prefix'], '.js');
 				$cachePath = self::$assetsCacheDir . $cacheFile;
 			}
 		}
@@ -872,18 +864,18 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 
 		if ($isDev) {
 			$fileList = self::fileArray($stylesheets, ['.css', '.less']);
-			$cacheFile = self::getCacheName($fileList, (string) self::$configData['stylesheet_prefix'], '.css');
+			$cacheFile = self::getCacheName($fileList, self::$configData['stylesheet_prefix'], '.css');
 			$cachePath = self::$assetsCacheDir . $cacheFile;
 		} else {
 			// Derive the current-bucket cache name without checking remote availability.
 			$fileList = self::fileArray($stylesheets, ['.css', '.less'], false);
-			$cacheFile = self::getCacheName($fileList, (string) self::$configData['stylesheet_prefix'], '.css');
+			$cacheFile = self::getCacheName($fileList, self::$configData['stylesheet_prefix'], '.css');
 			$cachePath = self::$assetsCacheDir . $cacheFile;
 
 			if (!file_exists($cachePath)) {
 				// Rebuild the complete list because unavailable remotes change the cache name.
 				$fileList = self::fileArray($stylesheets, ['.css', '.less']);
-				$cacheFile = self::getCacheName($fileList, (string) self::$configData['stylesheet_prefix'], '.css');
+				$cacheFile = self::getCacheName($fileList, self::$configData['stylesheet_prefix'], '.css');
 				$cachePath = self::$assetsCacheDir . $cacheFile;
 			}
 		}
@@ -1271,8 +1263,6 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 			}
 
 			$cacheLifetime = (int) self::$configData['max_cache_lifetime'];
-			// Config is sanitized on save; retain a safe fallback for corrupted data.
-			if ($cacheLifetime <= 0) $cacheLifetime = self::DEFAULT_CACHE_LIFETIME;
 			if ($checkRemote && !self::checkRemoteFileAccess($file)) return null;
 			$now = time();
 
@@ -1428,7 +1418,7 @@ class AllInOneMinify extends WireData implements Module, ConfigurableModule {
 		$template = $page->template;
 		$templatesDir = $config->paths->templates;
 
-		$tplFilesRaw = explode("\n", (string) self::$configData['template_files']);
+		$tplFilesRaw = explode("\n", self::$configData['template_files']);
 		$tplFiles = [];
 
 		foreach ($tplFilesRaw as $f) {
